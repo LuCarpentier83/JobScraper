@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Sources · VIE Watch{% endblock %}
+{% block content %}
+{% if msg == 'scan' %}<div class="alert ok">Scan lancé. Les résultats arrivent d'ici une minute.</div>{% endif %}
+{% if msg == 'tg_ok' %}<div class="alert ok">Message de test envoyé sur Telegram.</div>{% endif %}
+{% if msg == 'tg_fail' %}<div class="alert bad">Échec de l'envoi Telegram : vérifie TELEGRAM_BOT_TOKEN et TELEGRAM_CHAT_ID dans .env.</div>{% endif %}
+{% if msg == 'digest' %}<div class="alert ok">Résumé envoyé.</div>{% endif %}
+
+<section class="panel">
+  <h1>Planning</h1>
+  <p>Scan toutes les <b>{{ cfg.scan_interval_minutes }} min</b>{% if next_scan %} · prochain {{ next_scan.strftime('%H:%M') }}{% endif %}{% if running %} · <b class="pulse">scan en cours…</b>{% endif %}<br>
+     Résumé quotidien à <b>{{ '%02d:%02d' % cfg.digest_time }}</b> · alerte immédiate dès <b>{{ cfg.instant_threshold }}/100</b><br>
+     Telegram : {% if cfg.telegram_enabled %}<b class="okc">configuré</b>{% else %}<b class="badc">non configuré</b>{% endif %}</p>
+  <div class="row-btns">
+    <form method="post" action="/scan"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn primary" {{ 'disabled' if running }}>Scanner maintenant</button></form>
+    <form method="post" action="/test-telegram"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn">Tester Telegram</button></form>
+    <form method="post" action="/digest-now"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn">Envoyer le résumé</button></form>
+  </div>
+</section>
+
+<section class="panel">
+  <h1>Sources</h1>
+  <div class="srcs">
+  {% for s in sources %}
+    {% set r = last.get(s.name) %}
+    <div class="src-row">
+      <span class="dot {{ 'off' if not s.get('enabled', true) else ('ok' if r and r.ok else ('bad' if r else 'wait')) }}"></span>
+      <div>
+        <b>{{ s.name }}</b> <small class="muted">{{ s.type }}</small>
+        <div class="muted small">
+          {% if not s.get('enabled', true) %}désactivée
+          {% elif not r %}jamais scannée
+          {% elif r.ok %}{{ r.fetched }} offres VIE · {{ r.new }} nouvelles · {{ r.finished_at | ago }}
+          {% else %}<span class="badc">échec {{ r.finished_at | ago }} : {{ r.error }}</span>{% endif %}
+        </div>
+      </div>
+    </div>
+  {% endfor %}
+  </div>
+  <p class="muted small">Pour ajouter une entreprise ou ajuster ton profil : modifie <code>config.yaml</code> puis redémarre. Les scores sont recalculés au démarrage.</p>
+</section>
+
+<section class="panel">
+  <h1>Historique</h1>
+  <table class="runs">
+    <thead><tr><th>Quand</th><th>Source</th><th>Offres</th><th>Nouv.</th><th></th></tr></thead>
+    <tbody>
+    {% for r in recent %}
+      <tr><td>{{ r.started_at | local_dt }}</td><td>{{ r.source }}</td><td>{{ r.fetched or '' }}</td><td>{{ r.new or '' }}</td>
+          <td>{% if r.ok is none %}…{% elif r.ok %}<span class="okc">✓</span>{% else %}<span class="badc" title="{{ r.error }}">✕</span>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

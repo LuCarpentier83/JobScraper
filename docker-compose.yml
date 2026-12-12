@@ -1,0 +1,30 @@
+services:
+  app:
+    build: .
+    container_name: vie-watch
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./data:/data                          # base SQLite (tes favoris, notes…)
+      - ./config.yaml:/config/config.yaml:ro  # ton profil, modifiable sans rebuild
+    ports:
+      # Accessible sur le réseau local et via Tailscale. Avec Caddy (profil https),
+      # tu peux remplacer par "127.0.0.1:8000:8000".
+      - "8000:8000"
+
+  # Optionnel : HTTPS automatique avec un nom de domaine (voir README, option C)
+  #   docker compose --profile https up -d
+  caddy:
+    image: caddy:2
+    profiles: ["https"]
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      - DOMAIN=${DOMAIN:-}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on: [app]
+
+volumes:
+  caddy_data:

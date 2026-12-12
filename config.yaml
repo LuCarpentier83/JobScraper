@@ -1,0 +1,248 @@
+# ─────────────────────────────────────────────────────────────
+#  VIE Watch : ton profil et tes sources
+#  Modifie ce fichier puis redémarre (docker compose restart).
+# ─────────────────────────────────────────────────────────────
+
+# Fréquence des scans (minutes). 30 min, c'est réactif sans abuser des sites.
+scan_interval_minutes: 30
+
+# Résumé quotidien sur Telegram (heure de Paris)
+digest_time: "08:00"
+
+alerts:
+  # Offres situées dans tes destinations (zones ci-dessous, Australie comprise) :
+  #   alerte Telegram immédiate dès ce score…
+  instant_threshold: 60
+  #   …et résumé du matin dès ce score
+  digest_min_score: 50
+  # Offres hors de tes destinations : jamais sur Telegram (null).
+  # Mets un score (ex. 60) pour recevoir les très bonnes dans le résumé du matin ;
+  # il faut alors aussi retirer « exclude: true » de la zone « Ailleurs » plus bas.
+  elsewhere_digest_min_score: null
+
+profile:
+  # ── Métier : logiciel (y compris proche du matériel), embarqué, IA, robotique côté code, data ──
+  # Tous ces métiers se valent ; l'électronique matérielle (cartes, puces, FPGA) n'est pas visée.
+  #
+  # Business France (ancienne API, inutilisé tant que le site ne donne pas les spécialités) :
+  #   24  = Systèmes d'information (dev, data, cloud, cyber…)
+  #   212 = Informatique scientifique et industrielle (IA, embarqué, info indus, modélisation)
+  domain_families: [24, 212]
+  domain_specializations:
+    - 73    # Instrumentation - Automatisme - Robotique
+  specialization_bonus:
+    138: 10   # Intelligence artificielle
+    213: 10   # Systèmes embarqués
+    248: 10   # Développement logiciel
+    250: 10   # Data science
+    112: 10   # Modélisation et méthodes informatiques
+    29: 10    # Informatique industrielle
+    73: 10    # Automatisme - Robotique
+
+  # Mots du titre qui disent « c'est ton métier » (+30). Sert pour toutes les sources.
+  domain_keywords:
+    - software
+    - logiciel
+    - développeur
+    - developer
+    - full stack
+    - fullstack
+    - backend
+    - back-end
+    - frontend
+    - front-end
+    - embedded
+    - embarqué
+    - firmware
+    - machine learning
+    - deep learning
+    - computer vision
+    - data scientist
+    - data science
+    - data engineer
+    - data engineering
+    - MLOps
+    - robotics
+    - robotique
+    - AI
+    - IA
+    - systems engineer
+    - ingénieur système
+
+  # Titre sans aucun de ces mots : malus. Sans lui, n'importe quel poste à Singapour
+  # (finance, RH…) atteindrait 50 grâce à la seule destination.
+  off_domain_points: -30
+
+  # Mots-clés dans le titre (plein tarif) ou la description (moitié).
+  # Bonus plafonnés à +25 au total ; les malus ne sont pas plafonnés.
+  keywords:
+    # ton métier : tout se vaut
+    "embedded": 10
+    "embarqué": 10
+    "firmware": 10
+    "machine learning": 10
+    "deep learning": 10
+    "computer vision": 10
+    "intelligence artificielle": 10
+    "IA": 10
+    "AI": 10
+    "LLM": 10
+    "software": 10
+    "logiciel": 10
+    "développeur": 10
+    "developer": 10
+    "data scientist": 10
+    "data engineer": 10
+    "robot": 10
+    # outils
+    "C++": 8
+    "Rust": 8
+    "python": 6
+    "linux": 6
+    "R&D": 5
+    # ce que tu ne veux pas
+    #   test / validation / QA
+    "test engineer": -12
+    "ingénieur test": -12
+    "ingénieur essais": -12
+    "testeur": -12
+    "validation engineer": -12
+    "ingénieur validation": -12
+    "QA": -12
+    "quality assurance": -12
+    #   conseil
+    "consultant": -12
+    "consulting": -12
+    "conseil": -8
+    #   technico-commercial et support
+    "commercial": -15
+    "sales": -15
+    "avant-vente": -15
+    "presales": -15
+    "pre-sales": -15
+    "ingénieur d'affaires": -15
+    "business developer": -15
+    "business development": -15
+    "account manager": -15
+    "customer": -10
+    "support": -12
+    "helpdesk": -15
+    #   hors métier
+    "ERP": -15
+    "SAP": -15
+    "business analyst": -12
+    "power bi": -10
+    "marketing": -15
+    "comptab": -25
+    "recrutement": -25
+
+  # ── Destination ──
+  # Première zone qui correspond (ville ou pays, FR ou EN). « default » = tout le reste.
+  # Toutes les zones sauf « default » comptent comme « tes destinations » (alertes possibles).
+  destinations:
+    - label: Singapour / Bangkok
+      points: 30
+      cities: [Bangkok]
+      countries: [Singapour, Singapore]
+    - label: Japon / Corée / Taïwan / Hong Kong
+      points: 22
+      cities: [Tokyo, Osaka, Seoul, Séoul, Taipei, Hsinchu]
+      countries: [Japon, Japan, Coree du Sud, South Korea, Korea, Taiwan, Hong Kong, Hong-Kong]
+    - label: Asie du Sud-Est
+      points: 15
+      cities: [Kuala Lumpur, Jakarta, Manila, Manille, Ho Chi Minh, Hanoi, Phnom Penh]
+      countries: [Thailande, Thailand, Vietnam, Viet Nam, Malaisie, Malaysia, Indonesie, Indonesia,
+                  Philippines, Cambodge, Cambodia, Laos, Birmanie, Myanmar, Brunei]
+    - label: Australie / N.-Zélande
+      points: 5
+      cities: [Sydney, Melbourne, Brisbane, Perth, Adelaide, Auckland, Wellington]
+      countries: [Australie, Australia, Nouvelle-Zelande, New Zealand]
+    # Europe, Amériques, Moyen-Orient, Afrique… : exclus (note 0, visibles seulement avec « Tous scores »).
+    # Pour les garder visibles avec un malus : supprime « exclude: true » et mets par ex. points: -25.
+    - label: Ailleurs
+      default: true
+      exclude: true
+      points: 0
+
+  # Exclus : score 0, jamais sur Telegram ; visibles seulement avec le filtre « Tous scores ».
+  # (Une offre qui correspond d'abord à une de tes destinations n'est jamais exclue : Hong Kong, China.)
+  countries_excluded: [Chine, China, Inde, India]
+  cities_excluded: [Beijing, Pekin, Shanghai, Shenzhen, Guangzhou, Tianjin, Suzhou, Wuhan, Chengdu,
+                    Bangalore, Bengaluru, Chennai, Pune, Mumbai, New Delhi, Delhi, Hyderabad, Noida, Gurgaon]
+
+  # Bonus par entreprise (tu n'en veux pas : laissé vide)
+  companies: {}
+
+  # Missions de moins de 12 mois : -10
+  duration_min: 12
+  duration_max: 24
+
+# ─────────────────────────────────────────────────────────────
+#  Sources
+# ─────────────────────────────────────────────────────────────
+sources:
+  - name: Business France
+    type: businessfrance
+    enabled: true
+
+  # Agrégateur de VIE : reprend aussi les VIE des sites carrières qui refusent les robots
+  # (Airbus, Air Liquide, STMicroelectronics…). Catalogue complet lu à chaque scan (≈ 8 pages).
+  - name: iAgora
+    type: iagora
+    enabled: true
+
+  # Sites carrières sous Workday : on cherche « VIE » et on garde
+  # les titres qui parlent vraiment de VIE.
+  - name: Airbus
+    type: workday
+    enabled: true
+    every_hours: 24   # Workday freine les robots : un essai par jour
+    url: https://ag.wd3.myworkdayjobs.com/Airbus
+
+  - name: Thales
+    type: workday
+    enabled: true
+    every_hours: 24   # Workday freine les robots : un essai par jour
+    url: https://thales.wd3.myworkdayjobs.com/Careers
+
+  - name: Air Liquide
+    type: workday
+    enabled: true
+    every_hours: 24   # Workday freine les robots : un essai par jour
+    url: https://airliquidehr.wd3.myworkdayjobs.com/AirLiquideExternalCareer
+
+  - name: Amadeus
+    type: workday
+    enabled: true
+    every_hours: 24   # Workday freine les robots : un essai par jour
+    url: https://amadeus.wd502.myworkdayjobs.com/jobs
+
+  # Testés le 12/12/2026 et bloqués (page « 429 » renvoyée aux robots, même après une pause) :
+  # Valeo, Michelin, Murex, STMicroelectronics, Forvia, Sanofi, Alstom (Workday).
+  # Pages carrières refusées (403) : Safran, Schneider, Saint-Gobain, Air Liquide (site vitrine),
+  # Forvia, Criteo, BNP Paribas, Vinci Energies.
+
+  # Pour ajouter une entreprise sous Workday : ouvre sa page carrières,
+  # si l'adresse ressemble à https://XXX.wdN.myworkdayjobs.com/NomDuSite,
+  # copie-la ici, puis vérifie avec :  docker compose exec app python -m app.cli test-source "Nom"
+  #
+  # - name: Exemple Workday
+  #   type: workday
+  #   enabled: false
+  #   url: https://exemple.wd3.myworkdayjobs.com/Careers
+  #
+  # Entreprises sous SmartRecruiters (jobs.smartrecruiters.com/NomEntreprise) :
+  # - name: Exemple SmartRecruiters
+  #   type: smartrecruiters
+  #   enabled: false
+  #   company_id: NomEntreprise
+  #
+  # Page HTML quelconque (sélecteurs CSS à adapter) :
+  # - name: Exemple HTML
+  #   type: html
+  #   enabled: false
+  #   url: https://www.exemple.com/carrieres?contrat=VIE
+  #   item_selector: "article.job"
+  #   title_selector: "h3"
+  #   link_selector: "a"
+  #   location_selector: ".location"

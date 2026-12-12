@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}{{ o.title }} · VIE Watch{% endblock %}
+{% block content %}
+<a class="back" href="javascript:history.length > 1 ? history.back() : location.assign('/')">← Retour</a>
+<section class="detail">
+  <div class="detail-head">
+    <span class="score big {{ o.score | score_class }}">{{ o.score }}</span>
+    <div>
+      <h1>{{ o.title }}</h1>
+      <p class="sub">{{ o.company or '' }}{% if o.city or o.country %} · {{ o.city or '' }}{% if o.country and o.country|lower not in (o.city or '')|lower %} {{ o.country | title_case }}{% endif %}{% endif %}</p>
+    </div>
+  </div>
+
+  <dl class="facts">
+    {% if o.duration %}<div><dt>Durée</dt><dd>{{ o.duration }} mois</dd></div>{% endif %}
+    {% if o.start_date %}<div><dt>Début</dt><dd>{{ o.start_date | short_date }}</dd></div>{% endif %}
+    {% if o.published_at %}<div><dt>Publiée</dt><dd>{{ o.published_at | short_date }}</dd></div>{% endif %}
+    {% if o.candidates is not none %}<div><dt>Candidats</dt><dd>{{ o.candidates }}{% if o.views %} <small>· {{ o.views }} vues</small>{% endif %}</dd></div>{% endif %}
+    <div><dt>Source</dt><dd>{{ o.source }}</dd></div>
+    <div><dt>Repérée</dt><dd>{{ o.first_seen | local_dt('%d/%m/%Y %H:%M') }}</dd></div>
+  </dl>
+
+  {% if not o.active %}<div class="alert warn">Cette offre n'apparaît plus sur la source : elle a sans doute été pourvue ou retirée.</div>{% endif %}
+
+  <div class="detail-actions">
+    {% if o.url %}<a class="btn primary" href="{{ o.url }}" target="_blank" rel="noopener">Voir et postuler ↗</a>{% endif %}
+    {% for s, l in [('saved', '★ Favori'), ('applied', '✓ Postulé'), ('hidden', '✕ Masquer'), ('new', '↺ À traiter')] %}
+    <form method="post" action="/offre/{{ o.uid }}/status">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="status" value="{{ s }}">
+      <button class="btn {{ 'on' if o.status == s }}" type="submit">{{ l }}</button>
+    </form>
+    {% endfor %}
+  </div>
+
+  <h2>Pourquoi {{ o.score }}/100 ?</h2>
+  <ul class="why">{% for w in why %}<li class="{{ 'pos' if w.startswith('+') and not w.startswith('+0') else ('neg' if w.startswith('-') else '') }}">{{ w }}</li>{% endfor %}</ul>
+
+  {% if tags %}<h2>Spécialités</h2><div class="tags">{% for t in tags %}<span>{{ t }}</span>{% endfor %}</div>{% endif %}
+
+  {% if o.description %}<h2>Description</h2><div class="desc">{{ o.description }}</div>{% endif %}
+
+  <h2>Mes notes</h2>
+  <form method="post" action="/offre/{{ o.uid }}/note" class="note">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <textarea name="note" rows="4" placeholder="Contact, date de candidature, relance…">{{ o.note or '' }}</textarea>
+    <button class="btn" type="submit">Enregistrer</button>
+  </form>
+</section>
+{% endblock %}
