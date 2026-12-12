@@ -24,14 +24,16 @@
   {% for s in sources %}
     {% set r = last.get(s.name) %}
     <div class="src-row">
-      <span class="dot {{ 'off' if not s.get('enabled', true) else ('ok' if r and r.ok else ('bad' if r else 'wait')) }}"></span>
-      <div>
+      {% set slowed = r and not r.ok and '429' in (r.error or '') %}
+      <span class="dot {{ 'off' if not s.get('enabled', true) else ('ok' if r and r.ok else ('wait' if slowed or not r else 'bad')) }}"></span>
+      <div class="src-body">
         <b>{{ s.name }}</b> <small class="muted">{{ s.type }}</small>
         <div class="muted small">
           {% if not s.get('enabled', true) %}désactivée
           {% elif not r %}jamais scannée
           {% elif r.ok %}{{ r.fetched }} offres VIE · {{ r.new }} nouvelles · {{ r.finished_at | ago }}
-          {% else %}<span class="badc">échec {{ r.finished_at | ago }} : {{ r.error }}</span>{% endif %}
+          {% elif slowed %}<span title="{{ r.error }}">freinée par le site {{ r.finished_at | ago }}{% if s.every_hours %} · nouvel essai sous {{ s.every_hours }} h{% endif %}</span>
+          {% else %}<span class="badc">échec</span> {{ r.finished_at | ago }} · <span class="err" title="{{ r.error }}">{{ r.error }}</span>{% endif %}
         </div>
       </div>
     </div>

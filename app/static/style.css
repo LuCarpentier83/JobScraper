@@ -1,11 +1,10 @@
-/* VIE Watch · direction artistique « Porcelaine »
-   Blanc franc, encre presque noire, un bleu de cobalt (celui de la porcelaine bleu et blanc)
-   et une pointe de safran (les guirlandes de Bangkok) pour ce qui est nouveau.
+/* VIE Watch · couleurs « graphite et vert sapin » (choisies le 12/12/2026)
+   Gris neutres, en-tête graphite, un seul vert profond pour ce qui compte.
    Règles de couleur :
-   - cobalt  = ce qui te correspond ou ce que tu peux faire (action principale, offre au-dessus
-               du seuil d'alerte, zone cible, favori) ;
-   - safran  = nouveauté, et seulement elle ;
-   - rouge / vert = états (erreur, retirée / postulé), jamais de décor.
+   - vert sapin = ce qui te correspond ou ce que tu peux faire (action principale, offre au-dessus
+                  du seuil d'alerte, zone cible) ;
+   - ambre      = nouveauté, favori, et source freinée par son site ;
+   - rouge      = vraie erreur ou offre retirée, jamais de décor.
    Contrastes vérifiés : texte ≥ 4,5:1, bordures et icônes ≥ 3:1, en clair comme en sombre. */
 
 :root {
@@ -14,40 +13,41 @@
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
 
   --bg: #ffffff;
-  --tint: #f4f4f1;          /* fonds discrets : survols, puces */
-  --line: #e4e4df;          /* filets de séparation */
-  --line-2: #8c8c85;        /* bordures de champs et boutons */
-  --ink: #121316;
-  --muted: #5d6067;
+  --tint: #f4f4f5;          /* fonds discrets : survols, puces */
+  --line: #e4e4e7;          /* filets de séparation */
+  --line-2: #8a8a93;        /* bordures de champs et boutons */
+  --ink: #18181b;
+  --muted: #52525b;
 
-  --accent: #1a3ac8;        /* cobalt plein, texte blanc dessus */
-  --accent-ink: #1a3ac8;    /* cobalt en texte ou en trait sur le fond */
-  --accent-tint: #e9edfb;
+  --accent: #14532d;        /* vert sapin plein, texte blanc dessus */
+  --accent-ink: #166534;    /* vert sapin en texte ou en trait sur le fond */
+  --accent-tint: #e7f0ea;
   --on-accent: #ffffff;
-  --band: #1a3ac8;          /* bandeau d'en-tête */
+  --band: #18181b;          /* bandeau d'en-tête graphite */
   --band-ink: #ffffff;
-  --band-muted: #c9d2f7;
+  --band-muted: #a1a1aa;
 
-  --saffron: #f2a007;
-  --warn-tint: #fff4d9; --warn-ink: #9a5b00;
-  --green: #12804a; --green-tint: #e4f4ea;
-  --red: #c8281e; --red-tint: #fcebe9;
+  --saffron: #d97706;
+  --warn-tint: #fdf4e3; --warn-ink: #92400e;
+  --green: #15803d; --green-tint: #e8f5ec;
+  --red: #b91c1c; --red-tint: #fdecec;
 
-  --focus: #1a3ac8;
+  --focus: #166534;
   --r: 10px;
-  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%235d6067' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%2352525b' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0f1012; --tint: #1b1c20; --line: #2a2c31; --line-2: #6b6e76;
-    --ink: #ededea; --muted: #a2a5ad;
-    --accent: #3b5bff; --accent-ink: #93a6ff; --accent-tint: #1b2250;
-    --band: #141d4a; --band-muted: #b9c3f2;
-    --warn-tint: #2c2413; --warn-ink: #f2a007;
-    --green: #4cc98a; --green-tint: #15291f;
-    --red: #ff7468; --red-tint: #33191a;
-    --focus: #93a6ff;
-    --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23a2a5ad' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    --bg: #111113; --tint: #1c1c1f; --line: #27272a; --line-2: #63636b;
+    --ink: #f4f4f5; --muted: #a1a1aa;
+    --accent: #4ade80; --accent-ink: #86efac; --accent-tint: #16291d; --on-accent: #0b2414;
+    --band: #18181b; --band-ink: #f4f4f5; --band-muted: #a1a1aa;
+    --saffron: #f59e0b;
+    --warn-tint: #2a2113; --warn-ink: #fbbf24;
+    --green: #4ade80; --green-tint: #15291c;
+    --red: #f87171; --red-tint: #2d1616;
+    --focus: #86efac;
+    --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23a1a1aa' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   }
 }
 
@@ -260,7 +260,7 @@ details.more summary:hover { color: var(--ink); }
   cursor: pointer; text-decoration: none;
 }
 .act:hover { background: var(--tint); color: var(--ink); }
-.act.save.on { background: var(--accent-tint); color: var(--accent-ink); }
+.act.save.on { background: var(--warn-tint); color: var(--warn-ink); }
 .act.applied.on { background: var(--green-tint); color: var(--green); }
 .act.hide.on { background: var(--red-tint); color: var(--red); }
 .act:disabled { opacity: .5; cursor: default; }
@@ -309,6 +309,8 @@ details.more summary:hover { color: var(--ink); }
 .src-row b { font-weight: 650; }
 .dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--line-2); transform: translateY(1px); }
 .dot.ok { background: var(--green); } .dot.bad { background: var(--red); } .dot.wait { background: var(--saffron); }
+.src-body { min-width: 0; }
+.src-row .err { display: inline-block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; vertical-align: bottom; }
 .runs { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
 .runs th, .runs td { text-align: left; padding: 9px 8px 9px 0; border-bottom: 1px solid var(--line); }
 .runs th { font-size: 13.5px; font-weight: 500; color: var(--muted); }
