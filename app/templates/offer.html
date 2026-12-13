@@ -1,51 +1,65 @@
 {% extends "base.html" %}
 {% block title %}{{ o.title }} · VIE Watch{% endblock %}
 {% block content %}
-<a class="back" href="javascript:history.length > 1 ? history.back() : location.assign('/')">← Retour</a>
+<a class="back" href="/" data-back>← Retour</a>
 <section class="detail">
   <div class="detail-head">
     <span class="score big {{ o.score | score_class }}">{{ o.score }}</span>
     <div>
       <h1>{{ o.title }}</h1>
-      <p class="sub">{{ o.company | soft_case }}{% if o.city or o.country %} · {{ (o.city or '') | title_case }}{% if o.country and o.country|lower not in (o.city or '')|lower %}, {{ o.country | title_case }}{% endif %}{% endif %}</p>
+      <p class="sub">
+        {% if o.company %}<span class="company">{{ o.company | soft_case }}</span>{% endif %}
+        {% if o.place %}<span>{{ o.place }}</span>{% endif %}
+        {% if o.published_from %}<span class="muted">publiée depuis {{ o.published_from }}</span>{% endif %}
+      </p>
+      {% if o.zone %}<span class="zone-badge z{{ loop_zone_index(o.zone) }}">{{ o.zone }}</span>{% endif %}
     </div>
   </div>
 
+  {% if o.pay_value or o.duration or o.start_date or o.published_at %}
   <dl class="facts">
-    {% set pay, pay_estimated = pay_of(o, pay_est or {}) %}
-    {% if pay %}<div><dt>Indemnité{{ ' estimée' if pay_estimated }}</dt><dd>{{ '≈ ' if pay_estimated }}{{ pay | eur(not pay_estimated) }} <small>/ mois</small></dd></div>{% endif %}
+    {% if o.pay_value %}<div><dt>Indemnité{{ ' estimée' if o.pay_estimated }}</dt><dd>{{ '≈ ' if o.pay_estimated }}{{ o.pay_value | eur(not o.pay_estimated) }} <small>/ mois</small></dd></div>{% endif %}
     {% if o.duration %}<div><dt>Durée</dt><dd>{{ o.duration }} mois</dd></div>{% endif %}
     {% if o.start_date %}<div><dt>Début</dt><dd>{{ o.start_date | short_date }}</dd></div>{% endif %}
     {% if o.published_at %}<div><dt>Publiée</dt><dd>{{ o.published_at | short_date }}</dd></div>{% endif %}
-    {% if o.candidates is not none %}<div><dt>Candidats</dt><dd>{{ o.candidates }}{% if o.views %} <small>· {{ o.views }} vues</small>{% endif %}</dd></div>{% endif %}
-    <div><dt>Source</dt><dd>{{ o.source }}</dd></div>
-    <div><dt>Repérée</dt><dd>{{ o.first_seen | local_dt('%d/%m/%Y %H:%M') }}</dd></div>
   </dl>
+  {% endif %}
 
   {% if not o.active %}<div class="alert warn">Cette offre n'apparaît plus sur la source : elle a sans doute été pourvue ou retirée.</div>{% endif %}
+  {% if o.active and o.unseen_days >= 2 %}<div class="alert warn">Pas revue sur {{ o.source }} depuis {{ o.unseen_days }} jours (site qui bloque les robots ?) : elle sera retirée au bout de {{ stale_days }} jours si elle ne réapparaît pas.</div>{% endif %}
 
-  <div class="detail-actions">
+  <div class="detail-actions" data-uid="{{ o.uid }}" data-current="{{ o.status }}">
     {% if o.url %}<a class="btn primary" href="{{ o.url }}" target="_blank" rel="noopener">Voir et postuler <svg class="i" aria-hidden="true"><use href="#i-out"/></svg></a>{% endif %}
-    {% for s, l, ic in [('saved', 'Favori', 'star'), ('applied', 'Postulé', 'check'), ('hidden', 'Masquer', 'hide'), ('new', 'À traiter', '')] %}
+    {% for s, l, ic in [('saved', 'Favori', 'star'), ('applied', 'Postulé', 'check'), ('hidden', 'Masquer', 'hide')] %}
     <form method="post" action="/offre/{{ o.uid }}/status">
-      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="status" value="{{ s }}">
-      <button class="btn {{ 'on' if o.status == s }}" type="submit">{% if ic %}<svg class="i {{ ic }}" aria-hidden="true"><use href="#i-{{ ic }}"/></svg>{% endif %}{{ l }}</button>
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="status" value="{{ 'new' if o.status == s else s }}">
+      <button class="btn toggle {{ 'on' if o.status == s }}" type="submit" data-status="{{ s }}" aria-pressed="{{ 'true' if o.status == s else 'false' }}"><svg class="i {{ ic }}" aria-hidden="true"><use href="#i-{{ ic }}"/></svg>{{ l }}</button>
     </form>
     {% endfor %}
   </div>
+  {% if o.status in ('saved', 'applied') and o.status_at %}<p class="muted small status-when">{{ 'Postulé' if o.status == 'applied' else 'En favori' }} depuis le {{ o.status_at | local_dt('%d/%m/%Y') }}</p>{% endif %}
 
-  <h2>Pourquoi {{ o.score }}/100 ?</h2>
-  <ul class="why">{% for w in why %}<li class="{{ 'pos' if w.startswith('+') and not w.startswith('+0') else ('neg' if w.startswith('-') else '') }}">{{ w }}</li>{% endfor %}</ul>
-
-  {% if tags %}<h2>Spécialités</h2><div class="tags">{% for t in tags %}<span>{{ t }}</span>{% endfor %}</div>{% endif %}
-
-  {% if o.description %}<h2>Description</h2><div class="desc">{{ o.description }}</div>{% endif %}
+  {% if o.description %}
+  <h2>Description</h2>
+  <div class="desc">{{ o.description }}</div>
+  {% if o.truncated and o.url %}<p class="small"><a class="ext" href="{{ o.url }}" target="_blank" rel="noopener">Lire l'offre complète sur {{ o.source }} ↗</a></p>{% endif %}
+  {% endif %}
 
   <h2>Mes notes</h2>
   <form method="post" action="/offre/{{ o.uid }}/note" class="note">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <textarea name="note" rows="4" placeholder="Contact, date de candidature, relance…">{{ o.note or '' }}</textarea>
-    <button class="btn" type="submit">Enregistrer</button>
+    <div class="note-row"><button class="btn" type="submit">Enregistrer</button><span class="saved muted small" role="status"></span></div>
   </form>
+
+  <h2>Pourquoi {{ o.score }}/100 ?</h2>
+  <ul class="why">{% for w in why %}<li class="{{ 'pos' if w.startswith('+') and not w.startswith('+0') else ('neg' if w.startswith('-') else '') }}">{{ w }}</li>{% endfor %}</ul>
+
+  {% if tags %}<h2>{{ 'Catégorie et langues (iAgora)' if o.kind == 'iagora' else 'Mots-clés' }}</h2><div class="tags">{% for t in tags %}<span>{{ t }}</span>{% endfor %}</div>{% endif %}
+
+  <p class="provenance muted small">
+    {{ o.source }} · repérée le {{ o.first_seen | local_dt('%d/%m/%Y à %H:%M') }}
+    {% if o.also %}<br>Aussi publiée sur {% for a in o.also %}{% if a.url %}<a href="{{ a.url }}" target="_blank" rel="noopener">{{ a.source }}</a>{% else %}{{ a.source }}{% endif %}{{ ', ' if not loop.last }}{% endfor %} : favori, postulé et masqué s'appliquent à toutes les copies.{% endif %}
+  </p>
 </section>
 {% endblock %}

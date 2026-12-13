@@ -6,6 +6,7 @@ from .base import Source, SourceError
 from .businessfrance import BusinessFranceSource
 from .html import HtmlSource
 from .iagora import IagoraSource
+from .phenom import PhenomSource
 from .smartrecruiters import SmartRecruitersSource
 from .workday import WorkdaySource
 
@@ -15,6 +16,7 @@ REGISTRY: dict[str, type[Source]] = {
     "smartrecruiters": SmartRecruitersSource,
     "html": HtmlSource,
     "iagora": IagoraSource,
+    "phenom": PhenomSource,
 }
 
 

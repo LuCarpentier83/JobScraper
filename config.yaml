@@ -9,6 +9,10 @@ scan_interval_minutes: 30
 # Résumé quotidien sur Telegram (heure de Paris)
 digest_time: "08:00"
 
+# Une offre qu'aucun scan réussi n'a revue depuis ce nombre de jours est retirée
+# (source bloquée comme Airbus, ou retirée de la liste ci-dessous).
+stale_days: 7
+
 alerts:
   # Offres situées dans tes destinations (zones ci-dessous, Australie comprise) :
   #   alerte Telegram immédiate dès ce score…
@@ -68,6 +72,15 @@ profile:
     - IA
     - systems engineer
     - ingénieur système
+    # ajoutés le 13/12/2026 (liste de l'utilisateur)
+    - artificial intelligence
+    - intelligence artificielle
+    - data analyst
+    - python
+    - automation
+    - automatisme
+    # « digital » et « R&D » restent de simples bonus (voir keywords) : trop larges
+    # (« Digital Marketing », « R&D chimie ») pour valoir +30 métier.
 
   # Titre sans aucun de ces mots : malus. Sans lui, n'importe quel poste à Singapour
   # (finance, RH…) atteindrait 50 grâce à la seule destination.
@@ -84,6 +97,7 @@ profile:
     "deep learning": 10
     "computer vision": 10
     "intelligence artificielle": 10
+    "artificial intelligence": 10
     "IA": 10
     "AI": 10
     "LLM": 10
@@ -93,6 +107,7 @@ profile:
     "developer": 10
     "data scientist": 10
     "data engineer": 10
+    "data analyst": 10
     "robot": 10
     # outils
     "C++": 8
@@ -100,6 +115,9 @@ profile:
     "python": 6
     "linux": 6
     "R&D": 5
+    "automation": 8
+    "automatisme": 8
+    "digital": 5
     # ce que tu ne veux pas
     #   test / validation / QA
     "test engineer": -12
@@ -139,12 +157,15 @@ profile:
   # ── Destination ──
   # Première zone qui correspond (ville ou pays, FR ou EN). « default » = tout le reste.
   # Toutes les zones sauf « default » comptent comme « tes destinations » (alertes possibles).
+  # `short` : libellé court des puces et des badges (facultatif) ; `label` reste l'identifiant.
   destinations:
     - label: Singapour / Bangkok
+      short: Singapour · Bangkok
       points: 30
       cities: [Bangkok]
       countries: [Singapour, Singapore]
     - label: Japon / Corée / Taïwan / Hong Kong
+      short: Japon · Corée · TW · HK
       points: 22
       cities: [Tokyo, Osaka, Seoul, Séoul, Taipei, Hsinchu]
       countries: [Japon, Japan, Coree du Sud, South Korea, Korea, Taiwan, Hong Kong, Hong-Kong]
@@ -152,8 +173,10 @@ profile:
       points: 15
       cities: [Kuala Lumpur, Jakarta, Manila, Manille, Ho Chi Minh, Hanoi, Phnom Penh]
       countries: [Thailande, Thailand, Vietnam, Viet Nam, Malaisie, Malaysia, Indonesie, Indonesia,
-                  Philippines, Cambodge, Cambodia, Laos, Birmanie, Myanmar, Brunei]
+                  Philippines, Cambodge, Cambodia, Laos, Birmanie, Myanmar, Brunei,
+                  Asia, Asie, APAC]   # « Asie » sans pays précis : classée ici
     - label: Australie / N.-Zélande
+      short: Australie · NZ
       points: 5
       cities: [Sydney, Melbourne, Brisbane, Perth, Adelaide, Auckland, Wellington]
       countries: [Australie, Australia, Nouvelle-Zelande, New Zealand]
@@ -199,11 +222,11 @@ sources:
     every_hours: 24   # Workday freine les robots : un essai par jour
     url: https://ag.wd3.myworkdayjobs.com/Airbus
 
+  # Thales : son Workday bloque les robots (429) ; son site carrières Phenom les autorise.
   - name: Thales
-    type: workday
+    type: phenom
     enabled: true
-    every_hours: 24   # Workday freine les robots : un essai par jour
-    url: https://thales.wd3.myworkdayjobs.com/Careers
+    url: https://careers.thalesgroup.com/global/en
 
   - name: Air Liquide
     type: workday
@@ -217,6 +240,33 @@ sources:
     every_hours: 24   # Workday freine les robots : un essai par jour
     url: https://amadeus.wd502.myworkdayjobs.com/jobs
 
+  # Chambres de commerce françaises (réseau CCI France International) : listes publiques d'offres,
+  # surtout des contrats locaux ; on ne garde que les titres qui disent VIE. Le filtre « adapté VIE »
+  # du site et les pages de détail passent par des adresses que leur robots.txt interdit : non utilisés.
+  - name: CCI France Singapour
+    type: html
+    enabled: true
+    url: https://www.fccsingapore.com/recruitment/candidate/job-offers.html
+    item_selector: "a[href*='offer%5D']"
+    company: null
+    country: Singapore
+  - name: CCI France Vietnam
+    type: html
+    enabled: true
+    url: https://www.ccifv.org/emploi/offres-demploi.html
+    item_selector: "a[href*='offer%5D']"
+    company: null
+    country: Vietnam
+
+  # Écartés le 13/12/2026 (liste de l'utilisateur) :
+  #   robots.txt interdit tout : TotalEnergies (jobs.totalenergies.com), SII, CCI France Japon
+  #   (offres sur ccifj-emploi.mycv.tech), Welcome to the Jungle (recherche), LinkedIn (connexion).
+  #   Pas de liste publique : CCI France Thaïlande. Recherche ignorée et VIE sans « VIE » dans le
+  #   titre : Crédit Agricole CIB (déjà repris par iAgora et Business France). SCOR : 0 VIE (Oracle).
+  #   Orange (Phenom) : 0 VIE. AXA (iCIMS) : recherche refusée (405). Natixis, L'Oréal, Capgemini,
+  #   Dassault Systèmes, Artelia : la recherche « VIE » n'a rien donné d'exploitable au premier essai
+  #   (page qui se remplit en JavaScript, ou adresse introuvable) ; pas creusé davantage.
+  #   Adresses de la liste introuvables (404) : CMA CGM, LVMH. Page refusée (403) : ALTEN.
   # Testés le 12/12/2026 et bloqués (page « 429 » renvoyée aux robots, même après une pause) :
   # Valeo, Michelin, Murex, STMicroelectronics, Forvia, Sanofi, Alstom (Workday).
   # Pages carrières refusées (403) : Safran, Schneider, Saint-Gobain, Air Liquide (site vitrine),

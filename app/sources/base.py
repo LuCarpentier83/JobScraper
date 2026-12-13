@@ -78,6 +78,29 @@ def parse_eur(text: str | None) -> float | None:
     return round(v, 2) if 300 <= v <= 20000 else None  # garde-fou : montant mensuel plausible
 
 
+# Durée de mission : « V.I.E. - 12 months », « for 24 months », « durée : 18 mois », « 12-month VIE »
+_DUR_TITLE = re.compile(r"(?<!\d)(\d{1,2})\s*-?\s*(?:months?|mois)\b", re.I)
+_DUR_DESC = re.compile(
+    r"(?:dur[ée]e|duration|period of|for|pour)\s*:?\s*(?:a\s+|an?\s+|une?\s+)?(\d{1,2})[\s-]*(?:months?|mois)\b"
+    r"|(\d{1,2})[\s-]*(?:months?|mois)\s*(?:VIE|V\.I\.E|contract|mission|contrat|assignment)", re.I)
+
+
+def guess_duration(title: str | None, description: str | None) -> int | None:
+    """Durée (mois) écrite dans le titre, sinon dans une tournure explicite de la description.
+    Seules les valeurs plausibles pour un VIE (6 à 24 mois) sont gardées."""
+    for rx, text in ((_DUR_TITLE, title), (_DUR_DESC, description)):
+        for m in rx.finditer(text or ""):
+            n = int(next(g for g in m.groups() if g))
+            if 6 <= n <= 24:
+                return n
+    return None
+
+
+def looks_truncated(text: str | None) -> bool:
+    """Extrait de carte coupé (« … » ou « ... » à la fin) plutôt que l'offre complète."""
+    return bool(text) and text.rstrip().endswith(("...", "…"))
+
+
 class SourceError(RuntimeError):
     pass
 
@@ -112,11 +135,15 @@ class Source:
         o.update(kw)
         return o
 
-    # La source sait-elle lire l'indemnité mensuelle sur ses pages de détail ?
-    has_pay = False
+    # Complément des offres déjà connues, quelques-unes par scan (voir Runner.backfill_details) :
+    # pages de détail lues au plus par scan, et ce qui manque pour qu'une offre vaille d'être relue.
+    backfill_limit = 0
+    detail_gives_pay = False
+    detail_gives_company = False
 
-    async def pay_for(self, external_ids: list[str]) -> dict[str, float]:
-        """Indemnités mensuelles (€) des offres données, lues sur leur page de détail. Facultatif."""
+    async def details_for(self, client: httpx.AsyncClient, offers: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+        """{external_id: {description, company, pay, published_at…}} lus sur les pages de détail
+        des offres données ({external_id, url}). Facultatif ; une page illisible est simplement absente."""
         return {}
 
     async def fetch(self, client: httpx.AsyncClient) -> list[dict[str, Any]]:

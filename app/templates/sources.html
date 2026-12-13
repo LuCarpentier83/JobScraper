@@ -1,39 +1,38 @@
 {% extends "base.html" %}
 {% block title %}Sources · VIE Watch{% endblock %}
 {% block content %}
-{% if msg == 'scan' %}<div class="alert ok">Scan lancé. Les résultats arrivent d'ici une minute.</div>{% endif %}
-{% if msg == 'tg_ok' %}<div class="alert ok">Message de test envoyé sur Telegram.</div>{% endif %}
-{% if msg == 'tg_fail' %}<div class="alert bad">Échec de l'envoi Telegram : vérifie TELEGRAM_BOT_TOKEN et TELEGRAM_CHAT_ID dans .env.</div>{% endif %}
-{% if msg == 'digest' %}<div class="alert ok">Résumé envoyé.</div>{% endif %}
-
 <section class="panel">
   <h1>Planning</h1>
-  <p>Scan toutes les <b>{{ cfg.scan_interval_minutes }} min</b>{% if next_scan %} · prochain {{ next_scan.strftime('%H:%M') }}{% endif %}{% if running %} · <b class="pulse">scan en cours…</b>{% endif %}<br>
+  <p>{% if scan.scheduler_on %}Scan toutes les <b>{{ cfg.scan_interval_minutes }} min</b>{% if next_scan %} · prochain à {{ next_scan.strftime('%H:%M') }}{% endif %}
+     {% else %}<b class="badc">Planificateur arrêté</b> : scans à la main seulement{% endif %}
+     <span data-scan data-running="{{ 1 if scan.running else 0 }}" data-reload="1">{% if scan.running %} · <b class="pulse scan-text">scan en cours{% if scan.source %} ({{ scan.source }}){% endif %}… cette page se met à jour toute seule</b>{% endif %}</span><br>
      Résumé quotidien à <b>{{ '%02d:%02d' % cfg.digest_time }}</b> · alerte immédiate dès <b>{{ cfg.instant_threshold }}/100</b><br>
      Telegram : {% if cfg.telegram_enabled %}<b class="okc">configuré</b>{% else %}<b class="badc">non configuré</b>{% endif %}</p>
   <div class="row-btns">
-    <form method="post" action="/scan"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn primary" {{ 'disabled' if running }}>Scanner maintenant</button></form>
+    <form method="post" action="/scan"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="/sources"><button class="btn primary" {{ 'disabled' if scan.running }}>Scanner maintenant</button></form>
     <form method="post" action="/test-telegram"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn">Tester Telegram</button></form>
     <form method="post" action="/digest-now"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn">Envoyer le résumé</button></form>
   </div>
+  <p class="muted small hint">Un scan prend environ 5 minutes (Business France est lu page par page). « Envoyer le résumé » envoie tout de suite les offres du jour : elles ne reviendront pas dans le résumé de demain.</p>
 </section>
 
 <section class="panel">
   <h1>Sources</h1>
   <div class="srcs">
   {% for s in sources %}
-    {% set r = last.get(s.name) %}
+    {% set st = states[s.name] %}{% set r = st.run %}
     <div class="src-row">
-      {% set slowed = r and not r.ok and '429' in (r.error or '') %}
-      <span class="dot {{ 'off' if not s.get('enabled', true) else ('ok' if r and r.ok else ('wait' if slowed or not r else 'bad')) }}"></span>
+      <span class="dot {{ {'off': 'off', 'never': 'wait', 'running': 'wait', 'ok': 'ok', 'slowed': 'wait', 'failed': 'bad'}[st.state] }}"></span>
       <div class="src-body">
-        <b>{{ s.name }}</b> <small class="muted">{{ s.type }}</small>
+        <b>{{ s.name }}</b> <small class="muted">{{ kinds.get(s.type, s.type) }}{% if s.every_hours %} · 1 essai par {{ s.every_hours if s.every_hours != 24 else 'jour' }}{{ ' h' if s.every_hours != 24 }}{% endif %}</small>
         <div class="muted small">
-          {% if not s.get('enabled', true) %}désactivée
-          {% elif not r %}jamais scannée
-          {% elif r.ok %}{{ r.fetched }} offres VIE · {{ r.new }} nouvelles · {{ r.finished_at | ago }}
-          {% elif slowed %}<span title="{{ r.error }}">freinée par le site {{ r.finished_at | ago }}{% if s.every_hours %} · nouvel essai sous {{ s.every_hours }} h{% endif %}</span>
+          {% if st.state == 'off' %}désactivée
+          {% elif st.state == 'never' %}jamais scannée
+          {% elif st.state == 'running' %}scan en cours…
+          {% elif st.state == 'ok' %}{% if r.baseline %}stock de départ : {{ r.fetched }} offres (sans alerte){% else %}{{ r.fetched }} offres VIE · {{ r.new }} nouvelle{{ 's' if r.new > 1 }}{% endif %} · {{ r.finished_at | ago }}
+          {% elif st.state == 'slowed' %}<span title="{{ r.error }}">freinée par le site {{ r.finished_at | ago }}</span>
           {% else %}<span class="badc">échec</span> {{ r.finished_at | ago }} · <span class="err" title="{{ r.error }}">{{ r.error }}</span>{% endif %}
+          {% if st.next_try and st.state in ('ok', 'slowed') %} · prochain essai {{ st.next_try | at_time }}{% endif %}
         </div>
       </div>
     </div>
@@ -43,15 +42,17 @@
 </section>
 
 <section class="panel">
-  <h1>Historique</h1>
-  <table class="runs">
-    <thead><tr><th>Quand</th><th>Source</th><th>Offres</th><th>Nouv.</th><th></th></tr></thead>
-    <tbody>
-    {% for r in recent %}
-      <tr><td>{{ r.started_at | local_dt }}</td><td>{{ r.source }}</td><td>{{ r.fetched or '' }}</td><td>{{ r.new or '' }}</td>
-          <td>{% if r.ok is none %}…{% elif r.ok %}<span class="okc">✓</span>{% else %}<span class="badc" title="{{ r.error }}">✕</span>{% endif %}</td></tr>
-    {% endfor %}
-    </tbody>
-  </table>
+  <details class="history">
+    <summary><h1>Historique <small>{{ recent | length }} scans</small></h1></summary>
+    <table class="runs">
+      <thead><tr><th>Quand</th><th>Source</th><th>Offres</th><th>Nouv.</th><th></th></tr></thead>
+      <tbody>
+      {% for r in recent %}
+        <tr><td>{{ r.started_at | local_dt }}</td><td>{{ r.source }}</td><td>{{ r.fetched or '' }}</td><td>{{ 'départ' if r.baseline else (r.new or '') }}</td>
+            <td>{% if r.ok is none %}…{% elif r.ok %}<span class="okc">✓</span>{% elif '429' in (r.error or '') %}<span class="warnc" title="{{ r.error }}">freinée</span>{% else %}<span class="badc" title="{{ r.error }}">✕</span>{% endif %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </details>
 </section>
 {% endblock %}

@@ -10,11 +10,12 @@ from typing import Any
 import httpx
 
 from .config import Settings
-from .db import DB
+from .db import DB, now_iso
+from .listing import place_words
 from .notify import Telegram, format_offer
 from .scoring import score_offer, zone_label
 from .sources import SourceError, build_source
-from .sources.base import USER_AGENT
+from .sources.base import USER_AGENT, guess_duration
 
 log = logging.getLogger("vie.runner")
 
@@ -32,14 +33,45 @@ def _due(cfg: dict[str, Any], last_started: str | None) -> bool:
         return True
     return datetime.now(timezone.utc) - started >= timedelta(hours=float(hours)) - timedelta(minutes=5)
 
+
+def next_try(cfg: dict[str, Any], last_started: str | None) -> datetime | None:
+    """Heure (UTC) à partir de laquelle une source espacée (every_hours) sera réessayée."""
+    hours = cfg.get("every_hours")
+    if not hours or not last_started:
+        return None
+    try:
+        started = datetime.fromisoformat(last_started.replace(" ", "T")).replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+    return started + timedelta(hours=float(hours))
+
+
 class Runner:
     def __init__(self, settings: Settings, db: DB):
         self.s = settings
         self.db = db
+        db.place_words = place_words(settings.profile)
         self.tg = Telegram(settings.telegram_token, settings.telegram_chat_id)
         self._lock = asyncio.Lock()
         self.running = False
+        self.current_source: str | None = None   # source en cours de lecture (affichée dans l'interface)
+        self.started_at: str | None = None
+        self.last_new = 0                          # nouvelles offres trouvées par le dernier scan
         self.transport: httpx.AsyncBaseTransport | None = None  # remplacé dans les tests
+
+    def plan(self) -> dict[str, Any]:
+        """Sources qu'un scan lancé maintenant lirait, et sources espacées qui attendent leur tour."""
+        last = {r["source"]: r["started_at"] for r in self.db.last_runs()}
+        due, waiting = [], []
+        for cfg in self.s.sources:
+            if not cfg.get("enabled", True):
+                continue
+            name = cfg.get("name", "?")
+            if _due(cfg, last.get(name)):
+                due.append(name)
+            else:
+                waiting.append((name, next_try(cfg, last.get(name))))
+        return {"due": due, "waiting": waiting}
 
     def client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(timeout=httpx.Timeout(30, connect=15), follow_redirects=True,
@@ -65,9 +97,14 @@ class Runner:
             for o in offers:
                 old = self.db.get_offer(o["uid"])
                 if old:  # infos récupérées lors d'un scan précédent (page de détail)
-                    for k in ("description", "country", "published_at", "company"):
+                    for k in ("country", "published_at", "company", "duration", "start_date"):
                         if not o.get(k) and old[k]:
                             o[k] = old[k]
+                    # la carte ne donne qu'un extrait : on garde la description complète déjà lue
+                    if len(old["description"] or "") > len(o.get("description") or ""):
+                        o["description"] = old["description"]
+                if not o.get("duration"):
+                    o["duration"] = guess_duration(o.get("title"), o.get("description"))
                 score, why = score_offer(o, self.s.profile)
                 o["zone"] = zone_label(o, self.s.profile)
                 new += self.db.upsert_offer(o, score, why)
@@ -77,34 +114,56 @@ class Runner:
                 uids = [o["uid"] for o in offers]
                 self.db.mark(uids, "notified_at")
                 self.db.mark(uids, "digested_at")
+                self.db.mark_baseline(uids)
             closed = self.db.deactivate_missing(name, {o["uid"] for o in offers})
-            self.db.finish_run(run_id, True, fetched=len(offers), new=new)
+            self.db.finish_run(run_id, True, fetched=len(offers), new=new, baseline=baseline)
             log.info("%s : %d offres, %d nouvelles, %d retirées", name, len(offers), new, closed)
             try:  # bonus : jamais une raison de faire échouer le scan
-                await self.backfill_pay(src, name)
+                await self.backfill_details(src, name, client)
             except Exception as e:
-                log.warning("%s : indemnités non complétées (%s)", name, e)
-            return {"source": name, "ok": True, "fetched": len(offers), "new": new}
+                log.warning("%s : offres connues non complétées (%s)", name, e)
+            return {"source": name, "ok": True, "fetched": len(offers), "new": new, "baseline": baseline}
         except Exception as e:
             msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
             self.db.finish_run(run_id, False, error=msg)
             log.error("%s : échec — %s", name, msg)
             return {"source": name, "ok": False, "error": msg}
 
-    async def backfill_pay(self, src: Any, name: str, limit: int = 20) -> int:
-        """Complète l'indemnité des offres déjà connues de tes destinations, quelques-unes par scan
-        (les nouvelles l'ont déjà, lue avec leur page de détail)."""
-        if not getattr(src, "has_pay", False):
+    async def backfill_details(self, src: Any, name: str, client: httpx.AsyncClient | None = None) -> int:
+        """Complète les offres déjà connues de tes destinations par leur page de détail, quelques-unes
+        par scan (description complète, indemnité, entreprise…), puis recalcule leur note : les mots du
+        métier comptent aussi dans la description. Les nouvelles offres l'ont déjà été (enrich)."""
+        limit = getattr(src, "backfill_limit", 0)
+        if not limit:
             return 0
-        rows = self.db.missing_pay(name, limit)
+        rows = self.db.missing_details(name, limit, pay=getattr(src, "detail_gives_pay", False),
+                                       company=getattr(src, "detail_gives_company", False),
+                                       duration=getattr(src, "detail_gives_duration", False))
         if not rows:
             return 0
-        pays = await src.pay_for([r["external_id"] for r in rows])
+        details = await src.details_for(client, [dict(r) for r in rows])
         for r in rows:
-            if r["external_id"] in pays:
-                self.db.set_pay(r["uid"], pays[r["external_id"]])
-        log.info("%s : indemnité complétée pour %d offres sur %d", name, len(pays), len(rows))
-        return len(pays)
+            d = details.get(r["external_id"])
+            if d is None:
+                continue
+            self.db.set_details(r["uid"], d)
+            self._rescore_one(r["uid"])
+        log.info("%s : %d offres connues complétées sur %d", name, len(details), len(rows))
+        return len(details)
+
+    def _rescore_one(self, uid: str) -> None:
+        r = self.db.get_offer(uid)
+        if not r:
+            return
+        o = dict(r)
+        o["raw"] = json.loads(r["raw"] or "{}")
+        if not o.get("duration"):
+            d = guess_duration(o.get("title"), o.get("description"))
+            if d:
+                self.db.set_duration(uid, d)
+                o["duration"] = d
+        score, why = score_offer(o, self.s.profile)
+        self.db.update_score(uid, score, why, zone_label(o, self.s.profile) or "")
 
     # ── Scan complet ─────────────────────────────────────────
     async def scan_all(self, notify: bool = True) -> list[dict[str, Any]]:
@@ -113,6 +172,7 @@ class Runner:
             return []
         async with self._lock:
             self.running = True
+            self.started_at = now_iso()
             try:
                 first_run = self.db.is_empty()
                 results = []
@@ -123,7 +183,12 @@ class Runner:
                             continue
                         if not _due(cfg, last.get(cfg.get("name"))):
                             continue  # source espacée (every_hours) : pas encore l'heure
+                        self.current_source = cfg.get("name")
                         results.append(await self.scan_source(cfg, client))
+                stale = self.db.deactivate_stale(self.s.stale_days)
+                if stale:
+                    log.info("%d offres retirées : revues par aucun scan depuis %d jours", len(stale), self.s.stale_days)
+                self.last_new = sum(r.get("new", 0) for r in results if r.get("ok") and not r.get("baseline"))
                 if first_run and any(r.get("ok") for r in results):
                     await self._welcome(results)
                 elif notify:
@@ -131,6 +196,7 @@ class Runner:
                 return results
             finally:
                 self.running = False
+                self.current_source = None
 
     async def _welcome(self, results: list[dict[str, Any]]) -> None:
         top, _ = self.db.search(min_score=self.s.instant_threshold, zone='asie' if self.s.alert_zones_only else '', limit=5)
@@ -146,6 +212,18 @@ class Runner:
     # ── Alertes ──────────────────────────────────────────────
     async def send_instant(self) -> int:
         rows = self.db.pending_instant(self.s.instant_threshold, self.s.alert_zones_only)
+        # Une offre déjà signalée sous une autre source (même poste publié deux fois) : pas de 2e alerte
+        fresh, seen, echoes = [], set(), []
+        for r in rows:
+            mates = self.db.duplicates_of(r["uid"])
+            if r["uid"] in seen or any(self.db.get_offer(u)["notified_at"] for u in mates if u != r["uid"]):
+                echoes.append(r["uid"])
+            else:
+                fresh.append(r)
+            seen.update(mates)
+        if echoes:
+            self.db.mark(echoes, "notified_at")
+        rows = fresh
         if not rows:
             return 0
         if not self.s.telegram_enabled:
@@ -187,6 +265,11 @@ class Runner:
         for r in self.db.all_for_rescore():
             o = dict(r)
             o["raw"] = json.loads(r["raw"] or "{}")
+            if not o.get("duration"):  # durée écrite dans le titre ou la description
+                d = guess_duration(o.get("title"), o.get("description"))
+                if d:
+                    self.db.set_duration(r["uid"], d)
+                    o["duration"] = d
             score, why = score_offer(o, self.s.profile)
             zone = zone_label(o, self.s.profile) or ""
             if (score != r["score"] or json.dumps(why, ensure_ascii=False) != r["score_detail"]

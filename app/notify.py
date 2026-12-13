@@ -4,6 +4,7 @@ from __future__ import annotations
 import html
 import logging
 from typing import Any, Iterable
+from urllib.parse import quote
 
 import httpx
 
@@ -40,7 +41,8 @@ def format_offer(o: Any, app_url: str = "", long: bool = True) -> str:
     if o["url"]:
         links.append(f'<a href="{_e(o["url"])}">Voir l\'offre</a>')
     if app_url:
-        links.append(f'<a href="{_e(app_url)}/offre/{_e(o["uid"])}">Dans VIE Watch</a>')
+        # l'identifiant contient une espace (« Business France:248720 ») : encodé pour l'adresse
+        links.append(f'<a href="{_e(app_url)}/offre/{quote(o["uid"])}">Dans VIE Watch</a>')
     if links:
         lines.append("  ".join(links))
     return "\n".join(lines)

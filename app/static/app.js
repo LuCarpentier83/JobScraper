@@ -1,37 +1,164 @@
-// Boutons ★ ✓ ✕ des cartes : mise à jour sans recharger la page.
+// VIE Watch : petites améliorations de l'interface, tout fonctionne aussi sans JavaScript.
 (() => {
   const csrf = document.querySelector('meta[name="csrf"]')?.content;
-  const params = new URLSearchParams(location.search);
-  const view = params.get('status') || '';
+  const view = new URLSearchParams(location.search).get('status') || '';
+  const LABEL = { saved: 'Ajoutée aux favoris', applied: 'Marquée « postulé »', hidden: 'Offre masquée', new: 'Remise à traiter' };
 
+  // ── Message temporaire en bas de l'écran, avec un bouton facultatif (« Annuler ») ──
+  let toastEl, toastTimer;
+  function toast(text, action) {
+    if (!toastEl) {
+      toastEl = document.createElement('div');
+      toastEl.className = 'toast';
+      toastEl.setAttribute('role', 'status');
+      document.body.append(toastEl);
+    }
+    const hide = () => toastEl.classList.remove('show');
+    toastEl.replaceChildren(Object.assign(document.createElement('span'), { textContent: text }));
+    if (action) {
+      const b = Object.assign(document.createElement('button'), { type: 'button', textContent: action.label });
+      b.addEventListener('click', () => { hide(); action.run(); });
+      toastEl.append(b);
+    }
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(hide, action ? 5000 : 3500);
+  }
+
+  async function setStatus(uid, status) {
+    const r = await fetch('/api/status', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF': csrf },
+      body: JSON.stringify({ uid, status }),
+    });
+    if (r.status === 403) throw new Error('Session expirée : recharge la page.');
+    if (!r.ok) throw new Error("Impossible d'enregistrer, réessaie.");
+  }
+
+  function paint(scope, status) {
+    scope.dataset.current = status;
+    scope.querySelectorAll('[data-status]').forEach(b => {
+      const on = b.dataset.status === status;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on);
+    });
+    if (scope.classList.contains('card')) scope.className = scope.className.replace(/status-\w+/, 'status-' + status);
+  }
+
+  // Une carte change de statut : elle reste, change de section (page Suivi) ou quitte la liste
+  function place(card, status, before, undoing) {
+    const section = document.querySelector(`[data-section="${status}"]`);
+    const onFollow = !!document.querySelector('[data-section]');
+    if (onFollow && section) {
+      section.prepend(card);
+      return;
+    }
+    const leaves = onFollow ||
+      (status === 'hidden' && view !== 'hidden' && view !== 'all') ||
+      (view && view !== 'all' && view !== status);
+    if (!leaves) return;
+    card.classList.add('leaving');
+    setTimeout(() => { card.hidden = true; card.classList.remove('leaving'); }, 220);
+    if (undoing) return;
+    toast(LABEL[status] || 'Enregistré', {
+      label: 'Annuler',
+      run: async () => {
+        try {
+          await setStatus(card.dataset.uid, before);
+          card.hidden = false;
+          paint(card, before);
+          const back = document.querySelector(`[data-section="${before}"]`);
+          if (back) back.prepend(card);
+        } catch (err) { toast(err.message); }
+      },
+    });
+  }
+
+  // Boutons favori / postulé / masquer (cartes et page de détail) : sans recharger la page.
+  // Retoucher un statut actif le retire.
   document.addEventListener('click', async (e) => {
-    const btn = e.target.closest('button.act[data-status]');
-    if (!btn) return;
-    const card = btn.closest('.card');
-    const uid = card.dataset.uid;
-    // Re-cliquer sur un statut actif le retire
+    const btn = e.target.closest('button[data-status]');
+    const scope = btn?.closest('[data-uid]');
+    if (!scope) return;
+    e.preventDefault();
+    const before = scope.dataset.current || 'new';
     const status = btn.classList.contains('on') ? 'new' : btn.dataset.status;
     btn.disabled = true;
     try {
-      const r = await fetch('/api/status', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF': csrf },
-        body: JSON.stringify({ uid, status }),
-      });
-      if (!r.ok) throw new Error(await r.text());
-      card.querySelectorAll('button.act').forEach(b => b.classList.toggle('on', b.dataset.status === status));
-      card.className = card.className.replace(/status-\w+/, 'status-' + status);
-      // Masquée dans la vue par défaut → on la fait disparaître
-      const leaves = (status === 'hidden' && view !== 'hidden' && view !== 'all') ||
-                     (view && view !== 'all' && view !== status);
-      if (leaves) {
-        card.classList.add('leaving');
-        setTimeout(() => card.remove(), 220);
-      }
+      await setStatus(scope.dataset.uid, status);
+      paint(scope, status);
+      if (scope.classList.contains('card')) place(scope, status, before);
+      else toast(LABEL[status] || 'Enregistré');
     } catch (err) {
-      alert("Impossible d'enregistrer : " + err.message);
+      toast(err.message);
     } finally {
       btn.disabled = false;
     }
   });
+
+  // Notes de la page de détail : enregistrées sur place
+  document.addEventListener('submit', async (e) => {
+    const form = e.target.closest('form.note');
+    if (!form) return;
+    e.preventDefault();
+    const out = form.querySelector('.saved');
+    try {
+      const r = await fetch(form.action, { method: 'POST', body: new FormData(form), headers: { Accept: 'application/json' } });
+      if (r.status === 403) throw new Error('Session expirée : recharge la page.');
+      if (!r.ok) throw new Error("Impossible d'enregistrer, réessaie.");
+      if (out) out.textContent = 'Enregistré';
+      setTimeout(() => { if (out) out.textContent = ''; }, 2500);
+    } catch (err) { toast(err.message); }
+  });
+
+  // Filtres : appliqués dès qu'on change un menu ou la case
+  document.addEventListener('change', (e) => {
+    const el = e.target;
+    const id = el.getAttribute?.('form');
+    if (id && el.matches('select, input[type="checkbox"]')) document.getElementById(id)?.requestSubmit();
+  });
+
+  // « ← Retour » : revient à la liste telle qu'on l'a laissée (filtres, position)
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest('a[data-back]');
+    if (!a) return;
+    try {
+      if (history.length > 1 && document.referrer && new URL(document.referrer).origin === location.origin) {
+        e.preventDefault();
+        history.back();
+      }
+    } catch { /* lien normal */ }
+  });
+
+  // Longue description : repliée, avec « Afficher toute la description »
+  document.querySelectorAll('.desc').forEach(d => {
+    if (d.scrollHeight < 640) return;
+    d.classList.add('clamped');
+    const b = Object.assign(document.createElement('button'), {
+      type: 'button', className: 'btn more-desc', textContent: 'Afficher toute la description',
+    });
+    b.addEventListener('click', () => { d.classList.remove('clamped'); b.remove(); });
+    d.after(b);
+  });
+
+  // Scan en cours : on suit son avancement, puis on propose d'afficher les nouvelles offres
+  const box = document.querySelector('[data-scan][data-running="1"]');
+  if (box) {
+    const timer = setInterval(async () => {
+      let s;
+      try { s = await (await fetch('/api/scan', { cache: 'no-store' })).json(); } catch { return; }
+      const text = box.querySelector('.scan-text') || box;
+      if (s.running) {
+        text.textContent = 'Recherche de nouvelles offres…' + (s.source ? ` (${s.source})` : '');
+        return;
+      }
+      clearInterval(timer);
+      if (box.dataset.reload) { location.reload(); return; }
+      const n = s.new || 0;
+      text.replaceChildren(`Scan terminé : ${n ? n + ' nouvelle' + (n > 1 ? 's' : '') + ' offre' + (n > 1 ? 's' : '') : 'aucune nouvelle offre'} · `);
+      text.append(Object.assign(document.createElement('a'), { href: location.pathname + location.search, textContent: 'Afficher' }));
+      document.querySelectorAll('form[action="/scan"] button').forEach(b => { b.disabled = false; });
+      document.querySelectorAll('.i.spin').forEach(i => i.classList.remove('spin'));
+    }, 10000);
+  }
 })();

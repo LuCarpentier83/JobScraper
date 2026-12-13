@@ -41,6 +41,11 @@ class Settings:
         return [s for s in (self.raw.get("sources") or []) if s]
 
     @property
+    def stale_days(self) -> int:
+        """Offre retirée si aucun scan réussi ne l'a revue depuis ce nombre de jours (source bloquée…)."""
+        return max(2, int(self.raw.get("stale_days", 7)))
+
+    @property
     def scan_interval_minutes(self) -> int:
         return max(10, int(self.raw.get("scan_interval_minutes", 30)))
 

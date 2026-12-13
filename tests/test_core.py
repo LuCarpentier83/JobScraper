@@ -278,12 +278,16 @@ def test_full_pipeline(settings, monkeypatch):
     db.set_pay("Business France:999", None)
     details["999"] = {"pay": 2960.0}
 
-    # 3e scan : pas de doublon d'alerte, et le détail déjà lu est conservé
+    # 3e scan : pas de doublon d'alerte, et le détail déjà lu est conservé, description complète comprise
+    # (la carte n'en donne qu'un extrait coupé, qui ne doit pas l'écraser)
+    catalog["cards"][-2] = bf_card(999, "INGENIEUR IA / COMPUTER VISION", country="THAILANDE", city="BANGKOK",
+                                   excerpt="Vision...")
     sent.clear()
     asyncio.run(runner.scan_all())
     assert sent == []
     assert db.get_offer("Business France:999")["published_at"] == "2026-12-12"
     assert db.get_offer("Business France:999")["pay"] == 2960.0
+    assert db.get_offer("Business France:999")["description"] == "Python, ROS"
 
     # Résumé quotidien
     asyncio.run(runner.send_digest())
@@ -359,6 +363,80 @@ def test_iagora_fetch_pages(monkeypatch):
     assert len(offers) == 2 and calls == ["https://www.iagora.com/work/en/VIE"]   # page incomplète : on s'arrête
 
 
+def test_recherche_texte():
+    """Recherche : accents ignorés, description fouillée, pays en français ou en anglais,
+    sigles courts en mot entier (« IA » ne trouve pas « Australia »)."""
+    from app import listing
+    base = dict(tags="[]", score=10, first_seen="2026-12-12 10:00:00", status="new")
+    rows = [
+        dict(base, uid="a", source="Business France", kind="businessfrance", title="INGÉNIEUR LOGICIEL EMBARQUÉ",
+             company="ACME", city="TOKYO", country="JAPON", description="Python et C++ pour la robotique",
+             zone="Japon / Corée / Taïwan / Hong Kong", score=80),
+        dict(base, uid="b", source="iAgora", kind="iagora", title="Financial analyst", company=None, city="Sydney",
+             country="AUSTRALIA", description="J'ai le plaisir de rejoindre l'équipe Asia Pacific.",
+             zone="Australie / N.-Zélande"),
+    ]
+    find = lambda q: [o["uid"] for o in listing.build(rows, q=q)[0]]
+    assert find("ingenieur") == find("Ingénieur") == find("embarque") == ["a"]
+    assert find("python") == ["a"]                      # trouvé dans la description
+    assert find("Japan") == find("Japon") == ["a"]      # pays dans l'une ou l'autre langue
+    assert find("Australie") == ["b"]
+    assert find("IA") == [] and find("AI") == []        # ni « Australia » ni « j'ai »
+    assert find("c++") == ["a"]
+    assert find("chef de projet") == []
+
+
+def test_doublons_regroupes(settings):
+    """Le même poste publié par Business France et iAgora : une seule carte (celle de Business France),
+    et un statut posé sur l'une vaut pour l'autre."""
+    from app.sources.iagora import IagoraSource
+    db = DB(settings.db_path)
+    Runner(settings, db)  # complète les mots de lieux avec config.yaml
+    offers = [
+        bf(bf_card(1, "PROJECT MANAGER EXTERNAL AFFAIRS (H/F)", country="AUSTRALIE", city="SYDNEY", company="AIRBUS")),
+        IagoraSource("iAgora", {}).offer("77", title="VIE - Project Manager External Affairs - Australia",
+                                         city="Sydney", country="AUSTRALIA"),
+        # même intitulé dans un autre pays : une autre offre
+        bf(bf_card(2, "PROJECT MANAGER EXTERNAL AFFAIRS (H/F)", country="SINGAPOUR", city="SINGAPOUR", company="AIRBUS")),
+    ]
+    for o in offers:
+        o["zone"] = zone_label(o, settings.profile)
+        db.upsert_offer(o, *score_offer(o, settings.profile))
+    # titre coupé par iAgora, raison sociale complète côté Business France
+    more = [
+        bf(bf_card(3, "Market Analyst (H/F)", country="SINGAPOUR", city="SINGAPOUR",
+                   company="L'AIR LIQUIDE SOCIETE ANONYME POUR L'ETUDE")),
+        IagoraSource("iAgora", {}).offer("78", title="VIE Market Analyst", city="Singapore", country="SINGAPORE",
+                                         company="Air Liquide"),
+        IagoraSource("iAgora", {}).offer("79", title="VIE - Corée du Sud - Ingénieur R&D Application et Systèmes - Contrôleurs...",
+                                         city="Seoul", country="SOUTH KOREA"),
+        bf(bf_card(4, "Ingénieur R&D Application et Systèmes - Contrôleurs tactiles (H/F)", country="COREE DU SUD",
+                   city="SEOUL", company="STMICROELECTRONICS")),
+    ]
+    for o in more:
+        o["zone"] = zone_label(o, settings.profile)
+        db.upsert_offer(o, *score_offer(o, settings.profile))
+    rows, total = db.search(min_score=0)
+    assert total == 4                                    # Sydney, Singapour, Air Liquide, STMicro : copies regroupées
+    also = {r["uid"]: [a["uid"] for a in r["also"]] for r in rows}
+    assert also["Business France:1"] == ["iAgora:77"]
+    assert also["Business France:3"] == ["iAgora:78"]
+    assert also["Business France:4"] == ["iAgora:79"]
+    db.set_status("iAgora:77", "saved")
+    assert db.get_offer("Business France:1")["status"] == "saved"
+    assert db.get_offer("Business France:2")["status"] == "new"
+
+
+def test_duree_devinee():
+    from app.sources.base import guess_duration, looks_truncated
+    assert guess_duration("V.I.E. - 12 months - Data Engineer", None) == 12
+    assert guess_duration("Data engineer", "This VIE is for 18 months in Singapore") == 18
+    assert guess_duration("Data engineer", "A 24-month VIE contract") == 24
+    assert guess_duration("Data engineer", "Minimum 36 months of experience") is None
+    assert guess_duration("Data engineer", "2 ans d'expérience, 24 mois minimum") is None
+    assert looks_truncated("Vous rejoindrez l'équipe...") and not looks_truncated("Description complète.")
+
+
 def test_sources_espacees():
     from app.runner import _due
     from datetime import datetime, timedelta, timezone
@@ -368,3 +446,75 @@ def test_sources_espacees():
     assert _due({"every_hours": 24}, None)                            # jamais scannée
     assert not _due({"every_hours": 24}, fmt(now - timedelta(hours=2)))
     assert _due({"every_hours": 24}, fmt(now - timedelta(hours=25)))
+
+
+# ── Phenom (Thales) et pages HTML des chambres de commerce ──
+PHENOM_PAGE = """<script>phApp.ddo = {"eagerLoadRefineSearch":{"status":200,"hits":3,"totalHits":3,"data":{"jobs":[
+ {"jobId":"R1","title":"VIE - Embedded Software Engineer - Singapore","city":"Singapore","country":"Singapore","postedDate":"2026-12-01T00:00:00","descriptionTeaser":"C++ on radar","category":"Software"},
+ {"jobId":"R2","title":"Manager Cycle de Vie articles","city":"Cannes","country":"France"},
+ {"jobId":"R3","title":"VIE - Bid Manager - Suisse H/F","city":"Cergy","country":"France"}]}}}; phApp.x = 1;</script>"""
+
+
+def test_phenom(settings):
+    from app.sources.phenom import PhenomSource
+
+    def handler(req):
+        return httpx.Response(200, text=PHENOM_PAGE)
+    src = PhenomSource("Thales", {"url": "https://careers.example.com/global/en"})
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
+            return await src.fetch(c)
+    offers = asyncio.run(run())
+    assert [o["external_id"] for o in offers] == ["R1", "R3"]          # « Cycle de Vie » écarté
+    sg = offers[0]
+    assert sg["url"] == "https://careers.example.com/global/en/job/R1" and sg["published_at"] == "2026-12-01"
+    assert score_offer(sg, settings.profile)[0] >= settings.instant_threshold
+
+
+def test_html_pays_fixe():
+    from app.sources.html import HtmlSource
+    page = ('<ul><li><a href="/d.html?tx%5Boffer%5D=1">VIE Data Engineer (Permanent)</a></li>'
+            '<li><a href="/d.html?tx%5Boffer%5D=2">Sales Manager (Permanent)</a></li></ul>')
+    src = HtmlSource("CCI", {"url": "https://cci.example.com/jobs.html", "item_selector": "a[href*='offer%5D']",
+                             "company": None, "country": "Vietnam"})
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, text=page))) as c:
+            return await src.fetch(c)
+    offers = asyncio.run(run())
+    assert len(offers) == 1 and offers[0]["country"] == "Vietnam" and offers[0]["company"] is None
+
+
+# ── Page de détail iAgora : durée, début, description complète ──
+IAGORA_FULL = """<html><head><title>AI Specialist at Amundi - Tokyo | iAgora.com</title></head><body>
+<table><tr><th class="spec" scope="row">Job starts:</th><td class="desc">Mar 2027</td></tr>
+<tr><th class="spec" scope="row">Job duration:</th><td class="desc">24\u00a0months</td></tr></table>
+<div id="jobdesc"><p><b>Job Description:</b></p><p>Automate finance reporting with Python. Build dashboards.</p></div>
+</body></html>"""
+
+
+def test_iagora_detail_duree_debut_description():
+    from app.sources.iagora import parse_detail
+    d = parse_detail(IAGORA_FULL)
+    assert d == {"company": "Amundi", "description": "Automate finance reporting with Python. Build dashboards.",
+                 "duration": 24, "start_date": "2027-03"}
+    assert "duration" not in parse_detail(IAGORA_FULL.replace("24\u00a0months", "3 months"))   # pas plausible
+
+
+def test_mois_de_debut_affiche():
+    from app.main import short_date
+    assert short_date("2027-03") == "mars 2027" and short_date("2026-12-01") == "01/12/26"
+
+
+def test_offres_perimees_retirees(tmp_path):
+    db = DB(str(tmp_path / "t.db"))
+    from app.sources.base import Source
+    src = Source("S", {})
+    for i in ("vue", "ancienne"):
+        db.upsert_offer(src.offer(i, title="VIE " + i), 50, [])
+    with db.conn() as c:
+        c.execute("UPDATE offers SET last_seen=datetime('now','-8 days') WHERE external_id='ancienne'")
+    assert db.deactivate_stale(7) == ["S:ancienne"]
+    with db.conn() as c:
+        assert [r[0] for r in c.execute("SELECT external_id FROM offers WHERE active=1")] == ["vue"]

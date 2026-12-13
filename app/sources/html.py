@@ -34,7 +34,7 @@ class HtmlSource(Source):
             loc = clean(it.select_one(loc_sel).get_text(" ")) if loc_sel and it.select_one(loc_sel) else None
             ext = hashlib.sha1(href.encode()).hexdigest()[:16]
             out.append(self.offer(ext, title=title, company=self.cfg.get("company", self.name),
-                                  city=loc, url=href, raw={"href": href}))
+                                  city=loc, country=self.cfg.get("country"), url=href, raw={"href": href}))
         if not items:
             raise SourceError("Aucun élément trouvé : le sélecteur 'item_selector' ne correspond plus à la page")
         return out

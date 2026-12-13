@@ -15,9 +15,23 @@ from typing import Any
 COUNTRY_ALIASES = {
     "SINGAPORE": "SINGAPOUR", "THAILAND": "THAILANDE", "JAPAN": "JAPON",
     "SOUTH KOREA": "COREE DU SUD", "KOREA": "COREE DU SUD", "REPUBLIC OF KOREA": "COREE DU SUD",
+    "COREE": "COREE DU SUD",
     "VIETNAM": "VIET NAM", "MALAYSIA": "MALAISIE", "INDONESIA": "INDONESIE", "CAMBODIA": "CAMBODGE",
     "MYANMAR": "BIRMANIE", "AUSTRALIA": "AUSTRALIE", "NEW ZEALAND": "NOUVELLE-ZELANDE",
-    "TAIWAN": "TAIWAN", "HONG KONG": "HONG KONG", "PHILIPPINES": "PHILIPPINES",
+    "NOUVELLE ZELANDE": "NOUVELLE-ZELANDE", "TAIWAN": "TAIWAN", "HONG KONG": "HONG KONG",
+    "HONG-KONG": "HONG KONG", "PHILIPPINES": "PHILIPPINES", "CHINA": "CHINE", "INDIA": "INDE",
+    "UNITED KINGDOM": "ROYAUME-UNI", "UNITED STATES": "ETATS-UNIS", "GERMANY": "ALLEMAGNE",
+    "BELGIUM": "BELGIQUE", "NETHERLANDS": "PAYS-BAS", "SPAIN": "ESPAGNE", "ITALY": "ITALIE",
+    "SWITZERLAND": "SUISSE",
+}
+
+# Nom affiché (avec ses accents) des pays les plus courants ; les autres : casse adoucie
+COUNTRY_NAMES = {
+    "SINGAPOUR": "Singapour", "THAILANDE": "Thaïlande", "JAPON": "Japon", "COREE DU SUD": "Corée du Sud",
+    "TAIWAN": "Taïwan", "HONG KONG": "Hong Kong", "VIET NAM": "Viêt Nam", "MALAISIE": "Malaisie",
+    "INDONESIE": "Indonésie", "PHILIPPINES": "Philippines", "CAMBODGE": "Cambodge", "LAOS": "Laos",
+    "BIRMANIE": "Birmanie", "BRUNEI": "Brunei", "AUSTRALIE": "Australie",
+    "NOUVELLE-ZELANDE": "Nouvelle-Zélande", "CHINE": "Chine", "INDE": "Inde", "FRANCE": "France",
 }
 
 
@@ -26,6 +40,28 @@ def country_key(country: str | None) -> str:
     s = unicodedata.normalize("NFKD", country or "")
     s = " ".join("".join(c for c in s if not unicodedata.combining(c)).upper().split())
     return COUNTRY_ALIASES.get(s, s)
+
+
+def country_name(country: str | None) -> str:
+    """« JAPAN », « JAPON » → « Japon » ; un pays inconnu garde son nom, casse adoucie."""
+    key = country_key(country)
+    if key in COUNTRY_NAMES:
+        return COUNTRY_NAMES[key]
+    s = (country or "").strip()
+    return s.title() if s.isupper() and len(s) > 3 else s
+
+
+def country_spellings(key: str) -> set[str]:
+    """Toutes les façons connues d'écrire un pays : « COREE DU SUD » → {coree du sud, south korea, korea, coree…}."""
+    names = {key} | {a for a, k in COUNTRY_ALIASES.items() if k == key}
+    if key in COUNTRY_NAMES:
+        names.add(COUNTRY_NAMES[key])
+    return names
+
+
+def is_country(word: str) -> bool:
+    key = country_key(word)
+    return key in COUNTRY_NAMES or key in COUNTRY_ALIASES.values()
 
 
 def place_keys(country: str | None, city: str | None) -> list[str]:

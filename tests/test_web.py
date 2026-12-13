@@ -70,3 +70,44 @@ def test_accueil_sur_mes_destinations(settings, monkeypatch):
         # onglets : un seul actif
         fav = c.get("/?status=saved&min=0&zone=all").text
         assert fav.count('class="on"><svg') == 1
+
+
+def test_recherche_et_filtres_visibles(settings, monkeypatch):
+    m = make_app(settings, monkeypatch)
+    with TestClient(m.app) as c:
+        home = c.get("/").text
+        # par défaut : note ≥ 50, et ce filtre se voit (on peut le retirer)
+        assert "DATA ENGINEER" in home and "INGENIEUR METHODES" not in home
+        assert "notée" in home and "ou plus" in home and 'type="search"' not in home   # plus de barre de recherche
+        # un filtre choisi devient une étiquette qu'on peut retirer
+        assert 'title="Retirer ce filtre">Favoris' in c.get("/?status=saved").text
+        # le paramètre q marche encore par lien direct, sur toutes les notes, accents ignorés
+        found = c.get("/?q=méthodes").text
+        assert "INGENIEUR METHODES" in found
+        # recherche sans résultat : jamais de lien vers « partout »
+        none = c.get("/?q=zzzz").text
+        assert "Aucune offre ne contient « zzzz » dans tes destinations" in none and "zone=all" not in none
+
+
+def test_suivi_actualiser_et_404(settings, monkeypatch):
+    m = make_app(settings, monkeypatch)
+    with TestClient(m.app) as c:
+        tok = csrf_of(c.get("/").text)
+        c.post("/api/status", json={"uid": "Business France:1", "status": "applied"}, headers={"X-CSRF": tok})
+        suivi = c.get("/suivi").text
+        assert "DATA ENGINEER" in suivi and "postulé le" in suivi and suivi.count('class="on"><svg') == 1
+
+        # Actualiser depuis l'accueil : le scan part, puis un 2e clic trop rapproché est refusé
+        r = c.post("/scan", data={"csrf": tok, "next": "/?zone=asie"}, follow_redirects=False)
+        assert r.status_code == 303 and r.headers["location"] == "/?zone=asie"
+        assert "Scan lancé" not in c.get("/?zone=asie").text     # l'accueil a sa ligne d'état, pas de bandeau
+        assert "Scan lancé" in c.post("/scan", data={"csrf": tok, "next": "/sources"}).text
+        m.db.start_run("Business France")
+        c.post("/scan", data={"csrf": tok, "next": "https://ailleurs.example/"}, follow_redirects=False)
+        assert "nouvel essai possible" in c.get("/").text
+        assert c.post("/scan", data={"csrf": tok, "next": "//ailleurs.example"},
+                      follow_redirects=False).headers["location"] == "/sources"
+        assert c.get("/api/scan").json()["running"] is False
+
+        nf = c.get("/offre/inconnue")
+        assert nf.status_code == 404 and "Retour aux offres" in nf.text

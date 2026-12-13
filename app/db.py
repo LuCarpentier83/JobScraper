@@ -8,6 +8,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
+from . import listing
+from .pay import country_key
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS offers (
     uid            TEXT PRIMARY KEY,           -- source:id
@@ -32,7 +35,10 @@ CREATE TABLE IF NOT EXISTS offers (
     score          INTEGER DEFAULT 0,
     score_detail   TEXT,                       -- JSON list de raisons
     status         TEXT DEFAULT 'new',         -- new | saved | applied | hidden
+    status_at      TEXT,                       -- date du dernier changement de statut
     note           TEXT DEFAULT '',
+    baseline       INTEGER DEFAULT 0,          -- 1 = stock de départ de sa source (jamais « nouvelle »)
+    details_at     TEXT,                       -- dernière lecture de la page de détail (complément)
     active         INTEGER DEFAULT 1,
     first_seen     TEXT NOT NULL,
     last_seen      TEXT NOT NULL,
@@ -50,7 +56,8 @@ CREATE TABLE IF NOT EXISTS runs (
     ok          INTEGER,
     fetched     INTEGER DEFAULT 0,
     new         INTEGER DEFAULT 0,
-    error       TEXT
+    error       TEXT,
+    baseline    INTEGER DEFAULT 0          -- 1 = premier scan de la source (stock de départ, sans alerte)
 );
 CREATE INDEX IF NOT EXISTS idx_runs_source ON runs(source, id DESC);
 """
@@ -67,18 +74,33 @@ class DB:
     def __init__(self, path: Path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        # mots de lieux ignorés pour reconnaître les doublons (complétés avec config.yaml par le Runner)
+        self.place_words: set[str] = listing.place_words()
         with self.conn() as c:
             c.executescript(SCHEMA)
             cols = {r[1] for r in c.execute("PRAGMA table_info(offers)")}
-            if "zone" not in cols:  # base créée par une version précédente
-                c.execute("ALTER TABLE offers ADD COLUMN zone TEXT")
-            if "pay" not in cols:
-                c.execute("ALTER TABLE offers ADD COLUMN pay REAL")
+            # bases créées par une version précédente
+            for col, decl in (("zone", "TEXT"), ("pay", "REAL"), ("status_at", "TEXT"),
+                              ("baseline", "INTEGER DEFAULT 0"), ("details_at", "TEXT")):
+                if col not in cols:
+                    c.execute(f"ALTER TABLE offers ADD COLUMN {col} {decl}")
+            run_cols = {r[1] for r in c.execute("PRAGMA table_info(runs)")}
+            if "baseline" not in run_cols:
+                c.execute("ALTER TABLE runs ADD COLUMN baseline INTEGER DEFAULT 0")
+                # Le premier scan réussi de chaque source était son stock de départ :
+                # ses offres sont celles repérées pendant ce scan.
+                firsts = c.execute("SELECT r.* FROM runs r JOIN (SELECT source, MIN(id) AS id FROM runs "
+                                   "WHERE ok=1 GROUP BY source) m ON m.id = r.id").fetchall()
+                for r in firsts:
+                    c.execute("UPDATE runs SET baseline=1 WHERE id=?", (r["id"],))
+                    c.execute("UPDATE offers SET baseline=1 WHERE source=? AND first_seen BETWEEN ? AND ?",
+                              (r["source"], r["started_at"], r["finished_at"]))
 
     @contextmanager
     def conn(self) -> Iterator[sqlite3.Connection]:
         con = sqlite3.connect(self.path, timeout=30)
         con.row_factory = sqlite3.Row
+        con.create_function("ckey", 1, country_key, deterministic=True)
         con.execute("PRAGMA journal_mode=WAL")
         try:
             yield con
@@ -119,16 +141,53 @@ class DB:
             c.execute(f"INSERT INTO offers ({cols}) VALUES ({qs})", tuple(fields.values()))
             return True
 
-    def missing_pay(self, source: str, limit: int) -> list[sqlite3.Row]:
-        """Offres actives de tes destinations dont l'indemnité n'est pas encore connue (meilleures d'abord)."""
+    def missing_details(self, source: str, limit: int, *, pay: bool = False, company: bool = False,
+                        duration: bool = False) -> list[sqlite3.Row]:
+        """Offres actives de tes destinations à compléter par leur page de détail (meilleures d'abord) :
+        description absente ou coupée (« … »), et selon la source indemnité ou entreprise inconnue.
+        Une page déjà lue n'est relue qu'au bout de 7 jours."""
+        lacks = ["description IS NULL", "description=''", "description LIKE '%...'", "description LIKE '%…'"]
+        if pay:
+            lacks.append("pay IS NULL")
+        if company:
+            lacks += ["company IS NULL", "company=''"]
+        if duration:  # la page donne la durée : on la lit au moins une fois
+            lacks += ["duration IS NULL", "details_at IS NULL"]
         with self.conn() as c:
             return c.execute(
-                "SELECT uid, external_id FROM offers WHERE source=? AND active=1 AND pay IS NULL "
-                "AND COALESCE(zone, '') <> '' ORDER BY score DESC LIMIT ?", (source, limit)).fetchall()
+                "SELECT uid, external_id, url FROM offers WHERE source=? AND active=1 "
+                "AND COALESCE(zone, '') <> '' AND (details_at IS NULL OR details_at < datetime('now','-7 days')) "
+                f"AND ({' OR '.join(lacks)}) ORDER BY score DESC LIMIT ?", (source, limit)).fetchall()
 
-    def set_pay(self, uid: str, pay: float) -> None:
+    def set_details(self, uid: str, d: dict[str, Any]) -> None:
+        """Complète une offre avec ce que sa page de détail a donné, sans jamais remplacer une
+        information connue par du vide, ni une description par une plus courte."""
+        with self.conn() as c:
+            old = c.execute("SELECT * FROM offers WHERE uid=?", (uid,)).fetchone()
+            if not old:
+                return
+            upd: dict[str, Any] = {"details_at": now_iso()}
+            if d.get("pay"):
+                upd["pay"] = d["pay"]
+            for k in ("company", "published_at", "start_date", "duration"):
+                if d.get(k) and not old[k]:
+                    upd[k] = d[k]
+            if d.get("description") and len(d["description"]) > len(old["description"] or ""):
+                upd["description"] = d["description"]
+            sets = ", ".join(f"{k}=?" for k in upd)
+            c.execute(f"UPDATE offers SET {sets} WHERE uid=?", (*upd.values(), uid))
+
+    def set_pay(self, uid: str, pay: float | None) -> None:
         with self.conn() as c:
             c.execute("UPDATE offers SET pay=? WHERE uid=?", (pay, uid))
+
+    def set_duration(self, uid: str, months: int) -> None:
+        with self.conn() as c:
+            c.execute("UPDATE offers SET duration=? WHERE uid=? AND duration IS NULL", (months, uid))
+
+    def mark_baseline(self, uids: list[str]) -> None:
+        with self.conn() as c:
+            c.executemany("UPDATE offers SET baseline=1 WHERE uid=?", [(u,) for u in uids])
 
     def pay_by_country(self) -> dict[str, float]:
         """Indemnité connue par ville (« JAPON|TOKYO ») et par pays (« JAPON »), quand toutes les offres
@@ -140,6 +199,17 @@ class DB:
                 for k in place_keys(r["country"], r["city"]):
                     seen.setdefault(k, set()).add(r["p"])
         return {k: next(iter(v)) for k, v in seen.items() if len(v) == 1}
+
+    def deactivate_stale(self, days: int) -> list[str]:
+        """Retire les offres qu'aucun scan réussi n'a revues depuis `days` jours : source bloquée
+        (Workday qui refuse les robots), retirée de config.yaml ou désactivée. Sans cela, elles
+        resteraient affichées indéfiniment alors qu'elles sont peut-être pourvues."""
+        with self.conn() as c:
+            rows = c.execute("SELECT uid FROM offers WHERE active=1 AND last_seen < datetime('now', ?)",
+                             (f"-{int(days)} days",)).fetchall()
+            gone = [r["uid"] for r in rows]
+            c.executemany("UPDATE offers SET active=0 WHERE uid=?", [(u,) for u in gone])
+            return gone
 
     def deactivate_missing(self, source: str, seen_uids: set[str]) -> int:
         with self.conn() as c:
@@ -191,11 +261,31 @@ class DB:
         with self.conn() as c:
             return c.execute("SELECT * FROM offers WHERE uid=?", (uid,)).fetchone()
 
-    def set_status(self, uid: str, status: str) -> None:
+    def set_status(self, uid: str, status: str) -> list[str]:
+        """Change le statut d'une offre et de ses copies publiées par d'autres sources.
+        Renvoie les identifiants modifiés."""
         if status not in STATUSES:
             raise ValueError(status)
+        uids = self.duplicates_of(uid) or [uid]
         with self.conn() as c:
-            c.execute("UPDATE offers SET status=? WHERE uid=?", (status, uid))
+            c.executemany("UPDATE offers SET status=?, status_at=? WHERE uid=?",
+                          [(status, now_iso(), u) for u in uids])
+        return uids
+
+    def duplicates_of(self, uid: str) -> list[str]:
+        """L'offre et ses copies (même poste publié par plusieurs sources), voir listing.group_rows."""
+        with self.conn() as c:
+            o = c.execute("SELECT * FROM offers WHERE uid=?", (uid,)).fetchone()
+            if not o:
+                return []
+            near = [dict(r) for r in c.execute("SELECT * FROM offers WHERE ckey(country)=ckey(?)", (o["country"],))]
+        if not near:
+            return [uid]
+        for g in listing.group_rows(near, self.place_words):
+            uids = [r["uid"] for r in g]
+            if uid in uids:
+                return uids
+        return [uid]
 
     def set_note(self, uid: str, note: str) -> None:
         with self.conn() as c:
@@ -210,9 +300,12 @@ class DB:
             c.execute("UPDATE offers SET score=?, score_detail=?, zone=? WHERE uid=?",
                       (score, json.dumps(detail, ensure_ascii=False), zone or "", uid))
 
-    def search(self, *, q: str = "", status: str = "", source: str = "", country: str = "", zone: str = "",
-               min_score: int = 0, only_new_days: int = 0, include_inactive: bool = False,
-               sort: str = "score", limit: int = 100, offset: int = 0) -> tuple[list[sqlite3.Row], int]:
+    def listing(self, *, q: str = "", status: str = "", source: str = "", country: str = "", zone: str = "",
+                min_score: int = 0, only_new_days: int = 0, include_inactive: bool = False,
+                sort: str = "score", limit: int = 100, offset: int = 0) -> dict[str, Any]:
+        """Offres à afficher. zone : '' ou 'all' = partout, 'asie' = tes destinations, sinon une zone.
+        SQLite filtre (statut, note, source, pays, nouveauté) ; Python cherche le texte, regroupe les
+        copies d'une même offre et compte par zone (voir listing.py). Renvoie rows, total, zones."""
         where, args = ["1=1"], []
         if not include_inactive:
             where.append("active=1")
@@ -225,42 +318,33 @@ class DB:
         if source:
             where.append("source=?"); args.append(source)
         if country:
-            where.append("country=?"); args.append(country)
-        if zone == "asie":
+            where.append("ckey(country)=?"); args.append(country_key(country))
+        if zone and zone != "all":
             where.append("zone!=''")
-        elif zone:
-            where.append("zone=?"); args.append(zone)
         if min_score:
             where.append("score>=?"); args.append(min_score)
         if only_new_days:
-            where.append("first_seen >= datetime('now', ?)"); args.append(f"-{int(only_new_days)} days")
-        if q:
-            for term in q.split():
-                where.append("(title LIKE ? OR company LIKE ? OR city LIKE ? OR country LIKE ? OR tags LIKE ?)")
-                args.extend([f"%{term}%"] * 5)
-        order = {
-            "score": "score DESC, first_seen DESC",
-            "recent": "first_seen DESC, score DESC",
-            "published": "published_at DESC, score DESC",
-            "candidates": "COALESCE(candidates, 9999) ASC, score DESC",
-        }.get(sort, "score DESC")
-        w = " AND ".join(where)
+            where.append("first_seen >= datetime('now', ?) AND COALESCE(baseline, 0)=0")
+            args.append(f"-{int(only_new_days)} days")
         with self.conn() as c:
-            total = c.execute(f"SELECT COUNT(*) FROM offers WHERE {w}", args).fetchone()[0]
-            rows = c.execute(f"SELECT * FROM offers WHERE {w} ORDER BY {order} LIMIT ? OFFSET ?",
-                             (*args, limit, offset)).fetchall()
-        return rows, total
+            rows = [dict(r) for r in c.execute(f"SELECT * FROM offers WHERE {' AND '.join(where)}", args)]
+        shown, zones = listing.build(rows, q=q, zone=zone, sort=sort, places=self.place_words)
+        return {"rows": shown[offset:offset + limit], "total": len(shown), "zones": zones}
 
-    def facets(self, min_score: int = 0) -> dict[str, Any]:
+    def search(self, **kw: Any) -> tuple[list[dict[str, Any]], int]:
+        res = self.listing(**kw)
+        return res["rows"], res["total"]
+
+    def destination_countries(self) -> list[str]:
+        """Pays de tes destinations présents dans la base (clé normalisée), du plus fréquent au plus rare."""
         with self.conn() as c:
-            countries = [r[0] for r in c.execute(
-                "SELECT country FROM offers WHERE active=1 AND country IS NOT NULL AND country!='' "
-                "GROUP BY country ORDER BY COUNT(*) DESC").fetchall()]
-            sources = [r[0] for r in c.execute("SELECT DISTINCT source FROM offers ORDER BY source").fetchall()]
-            zones = {r[0]: r[1] for r in c.execute(
-                "SELECT zone, COUNT(*) FROM offers WHERE active=1 AND status!='hidden' AND score>=? "
-                "AND zone!='' GROUP BY zone", (min_score,)).fetchall()}
-        return {"countries": countries, "sources": sources, "zones": zones}
+            return [r[0] for r in c.execute(
+                "SELECT ckey(country) AS k FROM offers WHERE active=1 AND zone!='' AND COALESCE(country,'')!='' "
+                "GROUP BY k ORDER BY COUNT(*) DESC")]
+
+    def sources(self) -> list[str]:
+        with self.conn() as c:
+            return [r[0] for r in c.execute("SELECT DISTINCT source FROM offers ORDER BY source")]
 
     def stats(self) -> dict[str, int]:
         with self.conn() as c:
@@ -279,10 +363,11 @@ class DB:
             cur = c.execute("INSERT INTO runs (source, started_at) VALUES (?, ?)", (source, now_iso()))
             return int(cur.lastrowid)
 
-    def finish_run(self, run_id: int, ok: bool, fetched: int = 0, new: int = 0, error: str | None = None) -> None:
+    def finish_run(self, run_id: int, ok: bool, fetched: int = 0, new: int = 0, error: str | None = None,
+                   baseline: bool = False) -> None:
         with self.conn() as c:
-            c.execute("UPDATE runs SET finished_at=?, ok=?, fetched=?, new=?, error=? WHERE id=?",
-                      (now_iso(), int(ok), fetched, new, (error or "")[:2000] or None, run_id))
+            c.execute("UPDATE runs SET finished_at=?, ok=?, fetched=?, new=?, error=?, baseline=? WHERE id=?",
+                      (now_iso(), int(ok), fetched, new, (error or "")[:2000] or None, int(baseline), run_id))
             # On garde un historique raisonnable
             c.execute("DELETE FROM runs WHERE id NOT IN (SELECT id FROM runs ORDER BY id DESC LIMIT 2000)")
 
@@ -292,6 +377,14 @@ class DB:
                 SELECT r.* FROM runs r
                 JOIN (SELECT source, MAX(id) AS id FROM runs GROUP BY source) m ON m.id = r.id
                 ORDER BY r.source""").fetchall()
+
+    def last_ok_runs(self) -> dict[str, sqlite3.Row]:
+        """Dernier scan réussi de chaque source (pour « mis à jour il y a… » et la durée d'un scan)."""
+        with self.conn() as c:
+            rows = c.execute("""
+                SELECT r.* FROM runs r
+                JOIN (SELECT source, MAX(id) AS id FROM runs WHERE ok=1 GROUP BY source) m ON m.id = r.id""").fetchall()
+        return {r["source"]: r for r in rows}
 
     def recent_runs(self, limit: int = 30) -> list[sqlite3.Row]:
         with self.conn() as c:

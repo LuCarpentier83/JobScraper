@@ -230,8 +230,9 @@ class BusinessFranceSource(Source):
             if d.get("pay"):
                 o["pay"] = d["pay"]
 
-    has_pay = True
+    # Offres déjà connues : indemnité et description complète (la carte n'en donne qu'un extrait)
+    backfill_limit = 20
+    detail_gives_pay = True
 
-    async def pay_for(self, external_ids: list[str]) -> dict[str, float]:
-        details = await self._scrape_details(external_ids)
-        return {i: d["pay"] for i, d in details.items() if d.get("pay")}
+    async def details_for(self, client: httpx.AsyncClient, offers: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+        return await self._scrape_details([o["external_id"] for o in offers])

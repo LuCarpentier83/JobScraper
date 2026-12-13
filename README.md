@@ -2,13 +2,13 @@
 
 Ta veille VIE perso, réglée pour : **logiciel (y compris proche du matériel), embarqué, IA, robotique côté code et data**, à **Singapour ou Bangkok** en priorité, puis Japon / Corée / Taïwan / Hong Kong, puis le reste de l'Asie du Sud-Est, puis l'Australie et la Nouvelle-Zélande. Tout le reste (Europe, Amériques, Moyen-Orient, Afrique, Chine, Inde) est exclu.
 
-Toutes les 30 minutes, l'appli récupère les offres de **Business France**, de l'agrégateur **iAgora** (qui reprend aussi des VIE publiées sur les sites des entreprises) et de quelques **sites carrières** (Airbus, Thales, Air Liquide, Amadeus : une fois par jour, car Workday freine les robots). Elle note chaque offre de 0 à 100 et :
+Toutes les 30 minutes, l'appli récupère les offres de **Business France**, de l'agrégateur **iAgora** (qui reprend aussi des VIE publiées sur les sites des entreprises) et de quelques **sites carrières** (Thales via son site Phenom ; Airbus, Air Liquide, Amadeus une fois par jour, car Workday freine les robots), ainsi que les offres des chambres de commerce françaises de Singapour et du Vietnam. Elle note chaque offre de 0 à 100 et :
 
 - t'envoie une **alerte Telegram immédiate** quand une nouvelle offre dans tes destinations atteint 60/100 (en pratique : ton métier, dans une de tes zones) ;
 - t'envoie un **résumé chaque matin à 8 h** avec les nouvelles offres de tes destinations à 50/100 ou plus ;
-- te donne une **interface web sans connexion** (voir « Qui peut y accéder » plus bas), qui s'ouvre sur tes destinations (puces par zone, « Partout » pour tout voir), des favoris, « postulé », « masquer » et des notes.
+- te donne une **interface web sans connexion** (voir « Qui peut y accéder » plus bas), qui s'ouvre sur tes destinations (puces par zone), avec une recherche dans tout le texte des offres, un bouton Actualiser, un onglet Suivi (favoris et candidatures datées), « masquer » (avec annulation) et des notes. Une offre publiée par plusieurs sources n'apparaît qu'une fois.
 
-Les offres situées ailleurs sont notées 0 : jamais sur Telegram, visibles seulement avec « Partout » et le filtre « Tous scores ».
+Les offres situées ailleurs sont notées 0 : jamais sur Telegram, visibles seulement par le lien direct `/?zone=all&min=0`.
 
 > Au premier lancement, les offres déjà en ligne sont indexées sans alerte : tu reçois un seul message de bienvenue avec le top actuel. Ensuite, seules les nouvelles offres déclenchent une alerte.
 
@@ -89,7 +89,7 @@ L'interface n'a **pas de connexion** : quiconque l'atteint peut lire tes offres 
 Tout se règle là, puis `docker compose restart`. Les scores sont recalculés au démarrage.
 
 - `destinations` : les zones et leurs points (Singapour/Bangkok +30, Japon/Corée/Taïwan/Hong Kong +22, Asie du Sud-Est +15, Australie/N.-Zélande +5). La zone « Ailleurs » a `exclude: true` : note 0. Retire cette ligne et mets un malus (ex. `points: -25`) pour revoir le reste du monde. Tu peux en ajouter ou les réordonner. Toutes les zones sauf « default » comptent comme « tes destinations ».
-- `countries_excluded` / `cities_excluded` : lieux notés 0 (Chine, Inde), visibles seulement avec « Tous scores ». Une offre qui correspond d'abord à une destination n'est jamais exclue (« Hong Kong, China » reste Hong Kong).
+- `countries_excluded` / `cities_excluded` : lieux notés 0 (Chine, Inde), visibles seulement avec « Toutes les notes ». Une offre qui correspond d'abord à une destination n'est jamais exclue (« Hong Kong, China » reste Hong Kong).
 - `alerts.digest_min_score` : seuil du résumé du matin. `alerts.elsewhere_digest_min_score` (null) : seuil pour les offres d'ailleurs, si tu les réautorises.
 - `duration_min` / `duration_max` : plage de durée souhaitée (12 à 24 mois) ; en dehors, −10.
 - `domain_keywords` : les mots du titre qui font reconnaître « ton domaine » (+30), pour Business France comme pour les sites carrières.
