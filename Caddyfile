@@ -1,4 +1,13 @@
 {$DOMAIN} {
 	encode gzip
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+	}
+	# Recommandé si le domaine est public (génère le hash avec `caddy hash-password`) :
+	# basic_auth {
+	# 	ton_identifiant $2a$14$...
+	# }
 	reverse_proxy app:8000
 }

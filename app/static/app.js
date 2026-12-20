@@ -45,12 +45,24 @@
     if (scope.classList.contains('card')) scope.className = scope.className.replace(/status-\w+/, 'status-' + status);
   }
 
+  function syncFollow() {
+    document.querySelectorAll('[data-section]').forEach(sec => {
+      const name = sec.dataset.section;
+      const n = [...sec.children].filter(c => !c.hidden && !c.classList.contains('leaving')).length;
+      const count = document.querySelector(`[data-count="${name}"]`);
+      if (count) count.textContent = String(n);
+      const empty = document.querySelector(`[data-empty="${name}"]`);
+      if (empty) empty.hidden = n > 0;
+    });
+  }
+
   // Une carte change de statut : elle reste, change de section (page Suivi) ou quitte la liste
   function place(card, status, before, undoing) {
     const section = document.querySelector(`[data-section="${status}"]`);
     const onFollow = !!document.querySelector('[data-section]');
     if (onFollow && section) {
       section.prepend(card);
+      syncFollow();
       return;
     }
     const leaves = onFollow ||
@@ -58,7 +70,8 @@
       (view && view !== 'all' && view !== status);
     if (!leaves) return;
     card.classList.add('leaving');
-    setTimeout(() => { card.hidden = true; card.classList.remove('leaving'); }, 220);
+    if (onFollow) syncFollow();
+    setTimeout(() => { card.hidden = true; card.classList.remove('leaving'); if (onFollow) syncFollow(); }, 220);
     if (undoing) return;
     toast(LABEL[status] || 'Enregistré', {
       label: 'Annuler',
@@ -66,9 +79,11 @@
         try {
           await setStatus(card.dataset.uid, before);
           card.hidden = false;
+          card.classList.remove('leaving');
           paint(card, before);
           const back = document.querySelector(`[data-section="${before}"]`);
           if (back) back.prepend(card);
+          if (onFollow) syncFollow();
         } catch (err) { toast(err.message); }
       },
     });

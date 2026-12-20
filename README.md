@@ -2,11 +2,11 @@
 
 Ta veille VIE perso, réglée pour : **logiciel (y compris proche du matériel), embarqué, IA, robotique côté code et data**, à **Singapour ou Bangkok** en priorité, puis Japon / Corée / Taïwan / Hong Kong, puis le reste de l'Asie du Sud-Est, puis l'Australie et la Nouvelle-Zélande. Tout le reste (Europe, Amériques, Moyen-Orient, Afrique, Chine, Inde) est exclu.
 
-Toutes les 30 minutes, l'appli récupère les offres de **Business France**, de l'agrégateur **iAgora** (qui reprend aussi des VIE publiées sur les sites des entreprises) et de quelques **sites carrières** (Thales via son site Phenom ; Airbus, Air Liquide, Amadeus une fois par jour, car Workday freine les robots), ainsi que les offres des chambres de commerce françaises de Singapour et du Vietnam. Elle note chaque offre de 0 à 100 et :
+Toutes les 30 minutes, l'appli récupère les offres de **Business France**, de l'agrégateur **iAgora** (qui reprend aussi des VIE publiées sur les sites des entreprises), de **sites carrières** (Société Générale, Thales, ALTEN, Egis, VusionGroup, Ubisoft, Eurofins, Sopra Steria, Veolia, Coface, Dataiku, Mirakl, Algolia, Shift Technology, Exotec, Pasqal ; et Airbus, Air Liquide, Amadeus une fois par jour car Workday freine les robots) ainsi que des **chambres de commerce françaises** en Asie-Pacifique (Singapour, Thaïlande, Vietnam, Corée, Australie, Nouvelle-Zélande). Elle note chaque offre de 0 à 100 et :
 
 - t'envoie une **alerte Telegram immédiate** quand une nouvelle offre dans tes destinations atteint 60/100 (en pratique : ton métier, dans une de tes zones) ;
 - t'envoie un **résumé chaque matin à 8 h** avec les nouvelles offres de tes destinations à 50/100 ou plus ;
-- te donne une **interface web sans connexion** (voir « Qui peut y accéder » plus bas), qui s'ouvre sur tes destinations (puces par zone), avec une recherche dans tout le texte des offres, un bouton Actualiser, un onglet Suivi (favoris et candidatures datées), « masquer » (avec annulation) et des notes. Une offre publiée par plusieurs sources n'apparaît qu'une fois.
+- te donne une **interface web sans connexion** (voir « Qui peut y accéder » plus bas), qui s'ouvre sur tes destinations (puces par zone), avec filtres combinables (recherche plein texte disponible par lien direct `/?q=…`), un bouton Actualiser, un onglet Suivi (favoris et candidatures datées), « masquer » (avec annulation) et des notes. Une offre publiée par plusieurs sources n'apparaît qu'une fois.
 
 Les offres situées ailleurs sont notées 0 : jamais sur Telegram, visibles seulement par le lien direct `/?zone=all&min=0`.
 
@@ -52,35 +52,54 @@ Tu ne donnes **ni ton compte ni ton numéro** : tu crées un petit bot à toi, e
    ```
    Copie la ligne `TELEGRAM_CHAT_ID=…` dans `.env`. C'est juste un numéro qui identifie ta conversation avec le bot.
 
-### Lancer
+### Lancer et activer le démarrage automatique
 ```bash
 docker compose up -d --build
 docker compose logs -f        # pour voir le premier scan (Ctrl+C pour quitter)
 ```
 L'interface est sur <http://localhost:8000> depuis le Mac. Dans l'onglet **Sources**, clique sur **Tester Telegram**.
 
-L'appli redémarre seule si la machine redémarre (`restart: unless-stopped`).
+Pour que **Docker et VIE Watch démarrent tout seuls dès que l'ordi s'allume** (sans jamais relancer `docker compose` à la main) :
+- **Sur Windows (Planificateur de tâches, PowerShell)** :
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\scripts\install-autostart-windows.ps1
+  # (ajoute -Https à la fin si tu utilises le profil Caddy)
+  ```
+  La tâche lance Docker Desktop si besoin, attend que Docker réponde, puis exécute `docker compose up -d` en arrière-plan (journaux dans `data\autostart.log`). Pour la retirer : `powershell -ExecutionPolicy Bypass -File .\scripts\uninstall-autostart-windows.ps1`.
+- **Sur Mac (LaunchAgent `launchd`)** :
+  ```bash
+  ./scripts/install-autostart-mac.sh            # ou --https si tu utilises Caddy
+  ```
+  Le service lance automatiquement OrbStack ou Docker Desktop en arrière-plan, attend que Docker soit prêt, puis exécute `docker compose up -d` (journaux dans `data/autostart.log`). Pour le retirer : `./scripts/uninstall-autostart-mac.sh`.
+  *(Astuce : si tu veux que le Mac reprenne même après une coupure de courant sans retaper ton mot de passe, active l'ouverture de session automatique dans Réglages Système › Utilisateurs et groupes.)*
+- **Sur Linux (service `systemd`)** :
+  ```bash
+  sudo ./scripts/install-autostart-linux.sh     # ou --https avec Caddy
+  ```
+
+L'appli redémarre aussi toute seule si le conteneur plante (`restart: unless-stopped`).
 
 ---
 
 ## 3. Y accéder depuis partout
 
 **Option A : Tailscale (recommandée, gratuite, aucun réglage de box).**
-Installe Tailscale sur le Mac (<https://tailscale.com/download>) et sur ton téléphone, avec le même compte. Ton interface est alors accessible en 4G à l'adresse `http://100.x.y.z:8000`, et elle n'est visible d'aucun autre appareil sur Internet. Mets cette adresse dans `PUBLIC_URL` pour que les liens Telegram y mènent.
+Installe Tailscale sur le Mac (<https://tailscale.com/download>) et sur ton téléphone, avec le même compte. Expose ensuite le port local via `tailscale serve 8000` (HTTPS automatique uniquement sur ton réseau Tailscale), ou mets `BIND_HOST=100.x.y.z` (ton IP Tailscale) dans `.env` pour y accéder à `http://100.x.y.z:8000`. Mets cette adresse dans `PUBLIC_URL` pour que les liens Telegram y mènent.
 
 **Option B : Cloudflare Tunnel** si tu as un nom de domaine chez Cloudflare. Tu obtiens une vraie adresse `https://vie.tondomaine.fr` sans ouvrir de port. Dans `.env`, mets `COOKIE_SECURE=true`.
 
 **Option C : redirection de ports sur la Freebox + HTTPS automatique.**
 1. Prends un nom de domaine gratuit (ex. DuckDNS) pointant vers ton IP Free.
 2. Dans Freebox OS : *Paramètres de la Freebox › Gestion des ports*, redirige les ports 80 et 443 vers la machine. Si ton IP est partagée, demande une **IP full-stack** dans ton espace abonné Free.
-3. Dans `.env` : `DOMAIN=tonnom.duckdns.org`, `COOKIE_SECURE=true` et `PUBLIC_URL=https://tonnom.duckdns.org`.
-4. `docker compose --profile https up -d`. Caddy obtient le certificat HTTPS tout seul.
+3. Dans `.env` : `DOMAIN=tonnom.duckdns.org`, `COOKIE_SECURE=true`, `FORWARDED_ALLOW_IPS=*` et `PUBLIC_URL=https://tonnom.duckdns.org`.
+4. `docker compose --profile https up -d`. Caddy obtient le certificat HTTPS tout seul (décommente `basic_auth` dans `Caddyfile` pour protéger l'accès public par mot de passe).
 
 ### Qui peut y accéder
 L'interface n'a **pas de connexion** : quiconque l'atteint peut lire tes offres et tes notes, changer tes statuts, lancer un scan et t'envoyer des messages Telegram (test, résumé). Seule la protection contre les actions déclenchées par un autre site (jeton CSRF) reste active.
 
-- Avec **Tailscale**, elle est atteignable depuis tes appareils Tailscale, mais aussi depuis tout appareil de ton Wi-Fi : `docker-compose.yml` ouvre le port 8000 sur toutes les connexions réseau du Mac.
-- Avec **Cloudflare Tunnel** ou la **redirection de ports de la Freebox**, elle est ouverte à tout Internet.
+- Par défaut, `docker-compose.yml` n'écoute que sur `127.0.0.1:8000` (ta machine uniquement) : aucun autre appareil du Wi-Fi local ne peut y accéder.
+- Avec **Tailscale** (`tailscale serve 8000` ou `BIND_HOST=100.x.y.z`), elle n'est atteignable que depuis tes appareils Tailscale.
+- Avec **Cloudflare Tunnel** ou la **redirection de ports de la Freebox**, elle est ouverte à tout Internet : pense à activer une protection d'accès (Cloudflare Access ou `basic_auth` dans `Caddyfile`).
 
 ---
 
@@ -140,7 +159,7 @@ Mise à jour du code : remplace les fichiers, puis `docker compose up -d --build
 
 ```bash
 pip install -r requirements.txt pytest
-python -m pytest tests          # 9 tests : scoring, sources simulées, alertes, interface
+python -m pytest tests          # scoring, sources simulées, alertes Telegram, interface web
 DISABLE_SCHEDULER=1 uvicorn app.main:app --reload
 ```
 

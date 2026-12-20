@@ -19,16 +19,12 @@ Veille automatique d'offres VIE (Volontariat International en Entreprise) pour u
 - `app/main.py` : interface (liste ouverte sur « Mes destinations », puces par zone qui passent à la ligne ; ligne d'état « Mis à jour il y a… » + bouton Actualiser, icône ↻ dans l'en-tête sur mobile ; scan manuel refusé moins de 15 min après le précédent ; bandeau seulement pour une vraie panne de Business France/iAgora ou sans mise à jour depuis 1 h ; filtres actifs affichés en puces retirables ; onglets Offres / Suivi (favoris et candidatures, date gardée dans `status_at`) / Sources ; détail, statuts favori/postulé/masqué sans rechargement avec « Annuler », notes), session + CSRF, sans connexion.
 - `app/listing.py` : recherche (titre, entreprise, lieu, tags et description ; sans accents ; Japan = Japon ; sigles courts en mot entier) ; une recherche porte sur toutes les notes sauf `min` explicite. Regroupe les copies d'une même offre publiée par plusieurs sources (titre sans « VIE »/« H/F »/lieux + pays + entreprise ; carte Business France affichée, statut appliqué à toutes les copies, pas de 2e alerte Telegram).
 - `app/cli.py` : `secret`, `telegram-chat-id`, `test-source "Nom"`, `scan`, `digest`, `rescore`.
-- Tests : `python -m pytest tests` (32 tests, HTTP simulé avec `httpx.MockTransport`).
+- Tests : `python -m pytest tests` (couvre scoring, sources simulées dont Business France, iAgora, Workday, Phenom, SmartRecruiters et HTML, alertes/erreurs Telegram, SQLite et interface web) ; exécutés aussi via `.github/workflows/ci.yml`.
 
-## À vérifier en priorité (jamais testé contre les vrais sites)
-1. L'API Business France répond toujours avec ce format (`result`, `count`, champs `missionTitle`, `countryName`, `specializations`…). Ce format vient d'un échantillon de 1 486 offres début 2025.
-2. Le lien public d'une offre : `https://mon-vie-via.businessfrance.fr/offres/{id}` (non confirmé ; surchargeable via `offer_url` dans config.yaml).
-3. L'endpoint de détail `/api/Offers/details/{id}` (facultatif : échoue silencieusement).
-4. Les API Workday d'Airbus (`ag.wd3.myworkdayjobs.com/Airbus`) et de Thales (`thales.wd3.myworkdayjobs.com/Careers`) : les URL existent, les réponses n'ont pas été testées.
-5. Le build Docker (`docker compose up -d --build`) n'a jamais été lancé.
-
-Commande utile pour vérifier : `python -m app.cli test-source "Business France"` (en local, sans Docker : `pip install -r requirements.txt`).
+## Points d'attention opérationnels
+- **Docker / Playwright** : le conteneur tourne en utilisateur non-root (`appuser`) avec `shm_size: 256m` et `--disable-dev-shm-usage`, en réutilisant une seule instance Chromium par scan Business France (images, polices et médias bloqués).
+- **Exposition réseau** : `docker-compose.yml` écoute par défaut sur `127.0.0.1:8000` (configurable via `BIND_HOST` dans `.env`), avec en-têtes de sécurité HTTP et `/robots.txt`. En cas d'exposition publique avec Caddy, activer `basic_auth` dans `Caddyfile`.
+- **SQLite** : mode `WAL` posé à l'initialisation, upserts et recalculs de scores en batch, clôture automatique des scans interrompus (`ok IS NULL`) au démarrage.
 
 ## Idées pour la suite
 - Ajouter d'autres sites carrières qui recrutent des VIE en Asie (vérifier d'abord l'ATS utilisé). Le 12/12/2026, l'utilisateur a demandé de couvrir « toutes les entreprises en Asie qui proposent des VIE ». iAgora ajouté. Welcome to the Jungle écarté : robots.txt interdit sa recherche, et ses sitemaps (84 000 offres, 20 Mo) ne contenaient que 3 VIE en Asie-Océanie, déjà sur iAgora. Aucun autre agrégateur VIE trouvé. Pas de contournement des blocages anti-robots (règle fixe), même à la demande de l'utilisateur.

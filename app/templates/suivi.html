@@ -2,18 +2,18 @@
 {% block title %}Suivi · VIE Watch{% endblock %}
 {% block content %}
 <section class="follow">
-  <h1>Favoris <small>{{ saved | length }}</small></h1>
+  <h1>Favoris <small data-count="saved">{{ saved | length }}</small></h1>
   <div class="list" data-section="saved">
     {% for o in saved %}{% include "_card.html" %}{% endfor %}
   </div>
-  {% if not saved %}<p class="empty-note muted">Aucun favori pour l'instant. Touche <svg class="i star" aria-hidden="true"><use href="#i-star"/></svg> sur une offre pour la retrouver ici. <a href="/">Voir les offres</a></p>{% endif %}
+  <p class="empty-note muted" data-empty="saved"{{ ' hidden' if saved }}>Aucun favori pour l'instant. Touche <svg class="i star" aria-hidden="true"><use href="#i-star"/></svg> sur une offre pour la retrouver ici. <a href="/">Voir les offres</a></p>
 </section>
 
 <section class="follow">
-  <h1>Postulé <small>{{ applied | length }}</small></h1>
+  <h1>Postulé <small data-count="applied">{{ applied | length }}</small></h1>
   <div class="list" data-section="applied">
     {% for o in applied %}{% include "_card.html" %}{% endfor %}
   </div>
-  {% if not applied %}<p class="empty-note muted">Aucune candidature enregistrée. Touche <svg class="i" aria-hidden="true"><use href="#i-check"/></svg> sur une offre une fois ta candidature envoyée : la date est gardée.</p>{% endif %}
+  <p class="empty-note muted" data-empty="applied"{{ ' hidden' if applied }}>Aucune candidature enregistrée. Touche <svg class="i" aria-hidden="true"><use href="#i-check"/></svg> sur une offre une fois ta candidature envoyée : la date est gardée.</p>
 </section>
 {% endblock %}

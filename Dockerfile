@@ -15,9 +15,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
 COPY app ./app
 COPY config.yaml /config/config.yaml
 
-RUN mkdir -p /data
+RUN useradd --create-home --uid 1000 appuser \
+    && mkdir -p /data \
+    && chown -R appuser:appuser /data /srv /config \
+    && chmod -R a+rX /ms-playwright
+
+USER appuser
 
 EXPOSE 8000
-HEALTHCHECK --interval=1m --timeout=5s CMD python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/healthz')"
+HEALTHCHECK --interval=1m --timeout=5s CMD python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=4)"
 # Un seul worker : le planificateur tourne dans le processus web
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]

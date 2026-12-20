@@ -4,16 +4,22 @@ from typing import Any
 
 from .base import Source, SourceError
 from .businessfrance import BusinessFranceSource
+from .greenhouse import GreenhouseSource
 from .html import HtmlSource
 from .iagora import IagoraSource
 from .phenom import PhenomSource
 from .smartrecruiters import SmartRecruitersSource
+from .societegenerale import SocieteGeneraleSource
+from .workable import WorkableSource
 from .workday import WorkdaySource
 
 REGISTRY: dict[str, type[Source]] = {
     "businessfrance": BusinessFranceSource,
     "workday": WorkdaySource,
     "smartrecruiters": SmartRecruitersSource,
+    "greenhouse": GreenhouseSource,
+    "workable": WorkableSource,
+    "societegenerale": SocieteGeneraleSource,
     "html": HtmlSource,
     "iagora": IagoraSource,
     "phenom": PhenomSource,

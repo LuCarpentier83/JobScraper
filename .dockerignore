@@ -1,6 +1,13 @@
+.git/
+.github/
 data/
 .env
+.env.*
 tests/
+scripts/
+maquette/
+README.md
+CLAUDE.md
 __pycache__/
 *.pyc
 .pytest_cache/

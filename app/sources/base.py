@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import asyncio
 import re
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, AsyncIterator
 
 import httpx
 
@@ -141,6 +142,11 @@ class Source:
     detail_gives_pay = False
     detail_gives_company = False
 
+    @asynccontextmanager
+    async def session(self) -> AsyncIterator[None]:
+        """Contexte facultatif autour d'un scan (ex. réutiliser un navigateur)."""
+        yield
+
     async def details_for(self, client: httpx.AsyncClient, offers: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         """{external_id: {description, company, pay, published_at…}} lus sur les pages de détail
         des offres données ({external_id, url}). Facultatif ; une page illisible est simplement absente."""
@@ -154,8 +160,8 @@ class Source:
         return None
 
 
-async def request_json(client: httpx.AsyncClient, method: str, url: str, *, retries: int = 3,
-                       **kw: Any) -> Any:
+async def request_response(client: httpx.AsyncClient, method: str, url: str, *, retries: int = 3,
+                           **kw: Any) -> httpx.Response:
     last: Exception | None = None
     for attempt in range(retries):
         try:
@@ -163,11 +169,26 @@ async def request_json(client: httpx.AsyncClient, method: str, url: str, *, retr
             if r.status_code == 429 or r.status_code >= 500:
                 raise httpx.HTTPStatusError(f"HTTP {r.status_code}", request=r.request, response=r)
             r.raise_for_status()
-            return r.json()
-        except (httpx.HTTPError, ValueError) as e:
+            return r
+        except httpx.HTTPError as e:
             last = e
             if isinstance(e, httpx.HTTPStatusError) and e.response is not None \
                     and 400 <= e.response.status_code < 500 and e.response.status_code != 429:
                 break  # inutile d'insister sur une 4xx
+            await asyncio.sleep(2 * (attempt + 1))
+    raise SourceError(f"{method} {url} → {last}")
+
+
+async def request_json(client: httpx.AsyncClient, method: str, url: str, *, retries: int = 3,
+                       **kw: Any) -> Any:
+    last: Exception | None = None
+    for attempt in range(retries):
+        try:
+            r = await request_response(client, method, url, retries=1, **kw)
+            return r.json()
+        except (SourceError, ValueError) as e:
+            last = e
+            if isinstance(e, SourceError) and "HTTP 4" in str(e) and "HTTP 429" not in str(e):
+                break
             await asyncio.sleep(2 * (attempt + 1))
     raise SourceError(f"{method} {url} → {last}")

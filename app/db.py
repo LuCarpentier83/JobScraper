@@ -47,6 +47,9 @@ CREATE TABLE IF NOT EXISTS offers (
 );
 CREATE INDEX IF NOT EXISTS idx_offers_score ON offers(score DESC);
 CREATE INDEX IF NOT EXISTS idx_offers_first_seen ON offers(first_seen DESC);
+CREATE INDEX IF NOT EXISTS idx_offers_active_zone_score ON offers(active, zone, score DESC);
+CREATE INDEX IF NOT EXISTS idx_offers_source_active ON offers(source, active);
+CREATE INDEX IF NOT EXISTS idx_offers_status ON offers(status);
 
 CREATE TABLE IF NOT EXISTS runs (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -64,6 +67,14 @@ CREATE INDEX IF NOT EXISTS idx_runs_source ON runs(source, id DESC);
 
 STATUSES = ("new", "saved", "applied", "hidden")
 
+# Colonnes chargées pour les listes et la déduplication (sans `raw`, parfois volumineux)
+_LIST_COLS = (
+    "uid, source, kind, external_id, title, company, city, country, zone, "
+    "duration, start_date, published_at, url, description, tags, candidates, views, "
+    "pay, score, score_detail, status, status_at, note, baseline, details_at, "
+    "active, first_seen, last_seen, notified_at, digested_at"
+)
+
 
 def now_iso() -> str:
     """Horodatage UTC au format SQLite ('YYYY-MM-DD HH:MM:SS'), comparable avec datetime('now')."""
@@ -77,6 +88,7 @@ class DB:
         # mots de lieux ignorés pour reconnaître les doublons (complétés avec config.yaml par le Runner)
         self.place_words: set[str] = listing.place_words()
         with self.conn() as c:
+            c.execute("PRAGMA journal_mode=WAL")
             c.executescript(SCHEMA)
             cols = {r[1] for r in c.execute("PRAGMA table_info(offers)")}
             # bases créées par une version précédente
@@ -101,45 +113,76 @@ class DB:
         con = sqlite3.connect(self.path, timeout=30)
         con.row_factory = sqlite3.Row
         con.create_function("ckey", 1, country_key, deterministic=True)
-        con.execute("PRAGMA journal_mode=WAL")
+        con.execute("PRAGMA synchronous=NORMAL")
         try:
             yield con
             con.commit()
         finally:
             con.close()
 
+    def ping(self) -> bool:
+        """Vérifie que SQLite est accessible (utilisé par /healthz)."""
+        with self.conn() as c:
+            return c.execute("SELECT 1").fetchone()[0] == 1
+
     # ── Offres ────────────────────────────────────────────────
     def is_empty(self) -> bool:
         with self.conn() as c:
             return c.execute("SELECT 1 FROM offers LIMIT 1").fetchone() is None
 
+    def existing_for_source(self, source: str) -> dict[str, dict[str, Any]]:
+        """Charge en une seule requête les champs utiles des offres déjà connues d'une source."""
+        with self.conn() as c:
+            rows = c.execute(
+                "SELECT uid, country, city, published_at, company, duration, start_date, description, pay "
+                "FROM offers WHERE source=?",
+                (source,),
+            ).fetchall()
+        return {r["uid"]: dict(r) for r in rows}
+
+    def upsert_offers(self, items: list[tuple[dict[str, Any], int, list[str]]]) -> int:
+        """Insère ou met à jour un lot d'offres dans une seule transaction. Renvoie le nombre de nouvelles."""
+        if not items:
+            return 0
+        ts = now_iso()
+        new_count = 0
+        with self.conn() as c:
+            uids = [o["uid"] for o, _, _ in items]
+            existing: set[str] = set()
+            for i in range(0, len(uids), 500):
+                chunk = uids[i:i + 500]
+                qs = ", ".join("?" for _ in chunk)
+                existing.update(r[0] for r in c.execute(f"SELECT uid FROM offers WHERE uid IN ({qs})", chunk))
+            for o, score, detail in items:
+                fields = dict(
+                    source=o["source"], kind=o.get("kind"), external_id=o["external_id"], title=o["title"],
+                    company=o.get("company"), city=o.get("city"), country=o.get("country"),
+                    zone=o.get("zone") or "", duration=o.get("duration"), start_date=o.get("start_date"),
+                    published_at=o.get("published_at"), url=o.get("url"),
+                    description=o.get("description") or None,
+                    tags=json.dumps(o.get("tags") or [], ensure_ascii=False),
+                    candidates=o.get("candidates"), views=o.get("views"), pay=o.get("pay"),
+                    raw=json.dumps(o.get("raw") or {}, ensure_ascii=False, default=str),
+                    score=score, score_detail=json.dumps(detail, ensure_ascii=False),
+                    active=1, last_seen=ts,
+                )
+                if o["uid"] in existing:
+                    # On n'écrase pas une info déjà connue (ex. description récupérée une fois) par du vide
+                    upd = {k: v for k, v in fields.items() if v is not None}
+                    sets = ", ".join(f"{k}=?" for k in upd)
+                    c.execute(f"UPDATE offers SET {sets} WHERE uid=?", (*upd.values(), o["uid"]))
+                else:
+                    fields.update(uid=o["uid"], first_seen=ts)
+                    cols = ", ".join(fields)
+                    qs = ", ".join("?" for _ in fields)
+                    c.execute(f"INSERT INTO offers ({cols}) VALUES ({qs})", tuple(fields.values()))
+                    existing.add(o["uid"])
+                    new_count += 1
+        return new_count
+
     def upsert_offer(self, o: dict[str, Any], score: int, detail: list[str]) -> bool:
         """Insère ou met à jour une offre. Renvoie True si elle est nouvelle."""
-        ts = now_iso()
-        with self.conn() as c:
-            exists = c.execute("SELECT 1 FROM offers WHERE uid=?", (o["uid"],)).fetchone()
-            fields = dict(
-                source=o["source"], kind=o.get("kind"), external_id=o["external_id"], title=o["title"],
-                company=o.get("company"), city=o.get("city"), country=o.get("country"),
-                zone=o.get("zone") or "", duration=o.get("duration"), start_date=o.get("start_date"),
-                published_at=o.get("published_at"), url=o.get("url"),
-                description=o.get("description"), tags=json.dumps(o.get("tags") or [], ensure_ascii=False),
-                candidates=o.get("candidates"), views=o.get("views"), pay=o.get("pay"),
-                raw=json.dumps(o.get("raw") or {}, ensure_ascii=False, default=str),
-                score=score, score_detail=json.dumps(detail, ensure_ascii=False),
-                active=1, last_seen=ts,
-            )
-            if exists:
-                # On n'écrase pas une info déjà connue (ex. description récupérée une fois) par du vide
-                upd = {k: v for k, v in fields.items() if v is not None}
-                sets = ", ".join(f"{k}=?" for k in upd)
-                c.execute(f"UPDATE offers SET {sets} WHERE uid=?", (*upd.values(), o["uid"]))
-                return False
-            fields.update(uid=o["uid"], first_seen=ts)
-            cols = ", ".join(fields)
-            qs = ", ".join("?" for _ in fields)
-            c.execute(f"INSERT INTO offers ({cols}) VALUES ({qs})", tuple(fields.values()))
-            return True
+        return self.upsert_offers([(o, score, detail)]) == 1
 
     def missing_details(self, source: str, limit: int, *, pay: bool = False, company: bool = False,
                         duration: bool = False) -> list[sqlite3.Row]:
@@ -185,6 +228,13 @@ class DB:
         with self.conn() as c:
             c.execute("UPDATE offers SET duration=? WHERE uid=? AND duration IS NULL", (months, uid))
 
+    def set_durations(self, updates: list[tuple[str, int]]) -> None:
+        if not updates:
+            return
+        with self.conn() as c:
+            c.executemany("UPDATE offers SET duration=? WHERE uid=? AND duration IS NULL",
+                          [(m, u) for u, m in updates])
+
     def mark_baseline(self, uids: list[str]) -> None:
         with self.conn() as c:
             c.executemany("UPDATE offers SET baseline=1 WHERE uid=?", [(u,) for u in uids])
@@ -228,7 +278,7 @@ class DB:
         z = " AND zone!=''" if zones_only else ""
         with self.conn() as c:
             return c.execute(
-                "SELECT * FROM offers WHERE active=1 AND notified_at IS NULL AND score>=? "
+                f"SELECT {_LIST_COLS} FROM offers WHERE active=1 AND notified_at IS NULL AND score>=? "
                 f"AND status!='hidden' AND first_seen >= datetime('now','-3 days'){z} ORDER BY score DESC",
                 (threshold,),
             ).fetchall()
@@ -242,7 +292,7 @@ class DB:
             z, args = " AND (zone!='' OR score>=?)", (min_score, elsewhere_min)
         with self.conn() as c:
             return c.execute(
-                "SELECT * FROM offers WHERE active=1 AND digested_at IS NULL AND score>=? "
+                f"SELECT {_LIST_COLS} FROM offers WHERE active=1 AND digested_at IS NULL AND score>=? "
                 f"AND status!='hidden' AND first_seen >= datetime('now','-2 days'){z} ORDER BY score DESC",
                 args,
             ).fetchall()
@@ -267,38 +317,50 @@ class DB:
         if status not in STATUSES:
             raise ValueError(status)
         uids = self.duplicates_of(uid) or [uid]
+        ts = now_iso()
         with self.conn() as c:
             c.executemany("UPDATE offers SET status=?, status_at=? WHERE uid=?",
-                          [(status, now_iso(), u) for u in uids])
+                          [(status, ts, u) for u in uids])
         return uids
 
-    def duplicates_of(self, uid: str) -> list[str]:
+    def duplicate_rows_of(self, uid: str) -> list[dict[str, Any]]:
         """L'offre et ses copies (même poste publié par plusieurs sources), voir listing.group_rows."""
         with self.conn() as c:
-            o = c.execute("SELECT * FROM offers WHERE uid=?", (uid,)).fetchone()
+            o = c.execute(f"SELECT {_LIST_COLS} FROM offers WHERE uid=?", (uid,)).fetchone()
             if not o:
                 return []
-            near = [dict(r) for r in c.execute("SELECT * FROM offers WHERE ckey(country)=ckey(?)", (o["country"],))]
+            near = [dict(r) for r in c.execute(f"SELECT {_LIST_COLS} FROM offers WHERE ckey(country)=ckey(?)",
+                                               (o["country"],))]
         if not near:
-            return [uid]
+            return [dict(o)]
         for g in listing.group_rows(near, self.place_words):
-            uids = [r["uid"] for r in g]
-            if uid in uids:
-                return uids
-        return [uid]
+            if any(r["uid"] == uid for r in g):
+                return g
+        return [dict(o)]
 
-    def set_note(self, uid: str, note: str) -> None:
+    def duplicates_of(self, uid: str) -> list[str]:
+        return [r["uid"] for r in self.duplicate_rows_of(uid)]
+
+    def set_note(self, uid: str, note: str) -> bool:
         with self.conn() as c:
-            c.execute("UPDATE offers SET note=? WHERE uid=?", (note[:2000], uid))
+            cur = c.execute("UPDATE offers SET note=? WHERE uid=?", (note[:2000], uid))
+            return cur.rowcount > 0
 
     def all_for_rescore(self) -> list[sqlite3.Row]:
         with self.conn() as c:
             return c.execute("SELECT * FROM offers").fetchall()
 
     def update_score(self, uid: str, score: int, detail: list[str], zone: str | None = None) -> None:
+        self.update_scores([(uid, score, detail, zone or "")])
+
+    def update_scores(self, updates: list[tuple[str, int, list[str], str]]) -> None:
+        if not updates:
+            return
         with self.conn() as c:
-            c.execute("UPDATE offers SET score=?, score_detail=?, zone=? WHERE uid=?",
-                      (score, json.dumps(detail, ensure_ascii=False), zone or "", uid))
+            c.executemany(
+                "UPDATE offers SET score=?, score_detail=?, zone=? WHERE uid=?",
+                [(sc, json.dumps(det, ensure_ascii=False), z or "", u) for u, sc, det, z in updates],
+            )
 
     def listing(self, *, q: str = "", status: str = "", source: str = "", country: str = "", zone: str = "",
                 min_score: int = 0, only_new_days: int = 0, include_inactive: bool = False,
@@ -327,7 +389,7 @@ class DB:
             where.append("first_seen >= datetime('now', ?) AND COALESCE(baseline, 0)=0")
             args.append(f"-{int(only_new_days)} days")
         with self.conn() as c:
-            rows = [dict(r) for r in c.execute(f"SELECT * FROM offers WHERE {' AND '.join(where)}", args)]
+            rows = [dict(r) for r in c.execute(f"SELECT {_LIST_COLS} FROM offers WHERE {' AND '.join(where)}", args)]
         shown, zones = listing.build(rows, q=q, zone=zone, sort=sort, places=self.place_words)
         return {"rows": shown[offset:offset + limit], "total": len(shown), "zones": zones}
 
@@ -370,6 +432,15 @@ class DB:
                       (now_iso(), int(ok), fetched, new, (error or "")[:2000] or None, int(baseline), run_id))
             # On garde un historique raisonnable
             c.execute("DELETE FROM runs WHERE id NOT IN (SELECT id FROM runs ORDER BY id DESC LIMIT 2000)")
+
+    def cleanup_interrupted_runs(self) -> int:
+        """Clôture les scans restés ouverts (ok IS NULL) après un redémarrage ou un crash."""
+        with self.conn() as c:
+            cur = c.execute(
+                "UPDATE runs SET finished_at=?, ok=0, error='Scan interrompu (redémarrage)' WHERE ok IS NULL",
+                (now_iso(),),
+            )
+            return cur.rowcount
 
     def last_runs(self) -> list[sqlite3.Row]:
         with self.conn() as c:

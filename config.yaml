@@ -142,8 +142,15 @@ profile:
     "business developer": -15
     "business development": -15
     "account manager": -15
-    "customer": -10
-    "support": -12
+    "customer support": -12
+    "customer service": -12
+    "customer success": -12
+    "support engineer": -12
+    "ingénieur support": -12
+    "technical support": -12
+    "support technique": -12
+    "support applicatif": -12
+    "IT support": -12
     "helpdesk": -15
     #   hors métier
     "ERP": -15
@@ -240,6 +247,73 @@ sources:
     every_hours: 24   # Workday freine les robots : un essai par jour
     url: https://amadeus.wd502.myworkdayjobs.com/jobs
 
+  # Société Générale : page publique autorisée par robots.txt (gros recruteur VIE IT/Data en Asie)
+  - name: Société Générale
+    type: societegenerale
+    enabled: true
+
+  # Sites carrières sous SmartRecruiters (API publique JSON officielle, sans blocage 429)
+  - name: ALTEN
+    type: smartrecruiters
+    enabled: true
+    company_id: ALTEN
+  - name: Egis
+    type: smartrecruiters
+    enabled: true
+    company_id: EgisGroup
+  - name: VusionGroup
+    type: smartrecruiters
+    enabled: true
+    company_id: VusionGroupSA
+  - name: Ubisoft
+    type: smartrecruiters
+    enabled: true
+    company_id: Ubisoft2
+  - name: Eurofins
+    type: smartrecruiters
+    enabled: true
+    company_id: Eurofins
+  - name: Sopra Steria
+    type: smartrecruiters
+    enabled: true
+    company_id: SopraSteria1
+  - name: Veolia
+    type: smartrecruiters
+    enabled: true
+    company_id: Veolia
+  - name: Coface
+    type: smartrecruiters
+    enabled: true
+    company_id: Coface
+
+  # Scale-ups & deep-tech françaises présentes en Asie-Pacifique (APIs publiques Greenhouse / Workable / HTML)
+  - name: Dataiku
+    type: greenhouse
+    enabled: true
+    board: dataiku
+  - name: Mirakl
+    type: greenhouse
+    enabled: true
+    board: mirakl
+  - name: Algolia
+    type: greenhouse
+    enabled: true
+    board: algolia
+  - name: Shift Technology
+    type: greenhouse
+    enabled: true
+    board: shifttechnology
+  - name: Exotec
+    type: workable
+    enabled: true
+    account: exotec
+  - name: Pasqal
+    type: html
+    enabled: true
+    url: https://careers.pasqal.com/jobs
+    item_selector: "a[href*='/jobs/']"
+    company: Pasqal
+
   # Chambres de commerce françaises (réseau CCI France International) : listes publiques d'offres,
   # surtout des contrats locaux ; on ne garde que les titres qui disent VIE. Le filtre « adapté VIE »
   # du site et les pages de détail passent par des adresses que leur robots.txt interdit : non utilisés.
@@ -250,6 +324,13 @@ sources:
     item_selector: "a[href*='offer%5D']"
     company: null
     country: Singapore
+  - name: CCI France Thaïlande
+    type: html
+    enabled: true
+    url: https://www.francothaicc.com/emploi/offres-demploi.html
+    item_selector: "a[href*='offer%5D']"
+    company: null
+    country: Thailand
   - name: CCI France Vietnam
     type: html
     enabled: true
@@ -257,20 +338,42 @@ sources:
     item_selector: "a[href*='offer%5D']"
     company: null
     country: Vietnam
+  - name: CCI France Corée
+    type: html
+    enabled: true
+    url: https://www.fkcci.com/en/emploi/offres-demploi.html
+    item_selector: "main div.caption"
+    title_selector: "h2.title"
+    link_selector: "a"
+    company: null
+    country: South Korea
+  - name: CCI France Australie
+    type: html
+    enabled: true
+    url: https://www.facci.com.au/recruitment/im-a-candidate.html
+    item_selector: "a[href*='offer%5D']"
+    company: null
+    country: Australia
+  - name: CCI France Nouvelle-Zélande
+    type: html
+    enabled: true
+    url: https://www.fnzcci.org.nz/careers/candidates-job-opportunities.html
+    item_selector: "a[href*='offer%5D']"
+    company: null
+    country: New Zealand
 
-  # Écartés le 13/12/2026 (liste de l'utilisateur) :
+  # Écartés (vérifiés les 12–13 et 20/12/2026) :
   #   robots.txt interdit tout : TotalEnergies (jobs.totalenergies.com), SII, CCI France Japon
   #   (offres sur ccifj-emploi.mycv.tech), Welcome to the Jungle (recherche), LinkedIn (connexion).
-  #   Pas de liste publique : CCI France Thaïlande. Recherche ignorée et VIE sans « VIE » dans le
-  #   titre : Crédit Agricole CIB (déjà repris par iAgora et Business France). SCOR : 0 VIE (Oracle).
-  #   Orange (Phenom) : 0 VIE. AXA (iCIMS) : recherche refusée (405). Natixis, L'Oréal, Capgemini,
-  #   Dassault Systèmes, Artelia : la recherche « VIE » n'a rien donné d'exploitable au premier essai
-  #   (page qui se remplit en JavaScript, ou adresse introuvable) ; pas creusé davantage.
-  #   Adresses de la liste introuvables (404) : CMA CGM, LVMH. Page refusée (403) : ALTEN.
-  # Testés le 12/12/2026 et bloqués (page « 429 » renvoyée aux robots, même après une pause) :
-  # Valeo, Michelin, Murex, STMicroelectronics, Forvia, Sanofi, Alstom (Workday).
-  # Pages carrières refusées (403) : Safran, Schneider, Saint-Gobain, Air Liquide (site vitrine),
-  # Forvia, Criteo, BNP Paribas, Vinci Energies.
+  #   Offres chargées en JS dans un iframe externe : CCI France Hong Kong (Zoho Recruit).
+  #   Pas de liste publique dédiée : CCI France Taïwan, Malaisie, Indonésie.
+  #   Recherche ignorée et VIE sans « VIE » dans le titre : Crédit Agricole CIB (déjà repris par iAgora
+  #   et Business France). SCOR : 0 VIE (Oracle). Orange (Phenom) : 0 VIE. AXA (iCIMS) : recherche
+  #   refusée (405). Natixis, L'Oréal, Capgemini, Dassault Systèmes, Artelia : recherche « VIE » sans
+  #   résultat exploitable. Adresses introuvables (404) : CMA CGM, LVMH.
+  #   Pages refusées (403) : Safran, Schneider, Saint-Gobain, Air Liquide (site vitrine), Forvia,
+  #   Criteo, BNP Paribas, Vinci Energies, Richemont (ALTEN est en revanche suivi via SmartRecruiters).
+  #   Workday bloqués (429) : Valeo, Michelin, Murex, STMicroelectronics, Forvia, Sanofi, Alstom.
 
   # Pour ajouter une entreprise sous Workday : ouvre sa page carrières,
   # si l'adresse ressemble à https://XXX.wdN.myworkdayjobs.com/NomDuSite,
@@ -286,6 +389,18 @@ sources:
   #   type: smartrecruiters
   #   enabled: false
   #   company_id: NomEntreprise
+  #
+  # Entreprises sous Greenhouse (job-boards.greenhouse.io/nom) :
+  # - name: Exemple Greenhouse
+  #   type: greenhouse
+  #   enabled: false
+  #   board: nom
+  #
+  # Entreprises sous Workable (apply.workable.com/nom) :
+  # - name: Exemple Workable
+  #   type: workable
+  #   enabled: false
+  #   account: nom
   #
   # Page HTML quelconque (sélecteurs CSS à adapter) :
   # - name: Exemple HTML

@@ -55,7 +55,7 @@ class WorkdaySource(Source):
                     if not looks_like_vie(title):
                         continue
                     seen[path] = self.offer(
-                        path.rsplit("_", 1)[-1] if "_" in path else path,
+                        path.rsplit("_", 1)[-1] if "_" in path else path.strip("/"),
                         title=title,
                         company=self.cfg.get("company", self.name),
                         city=clean(p.get("locationsText")),

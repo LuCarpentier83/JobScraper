@@ -3,7 +3,7 @@
 {% block content %}
 <section class="panel">
   <h1>Planning</h1>
-  <p>{% if scan.scheduler_on %}Scan toutes les <b>{{ cfg.scan_interval_minutes }} min</b>{% if next_scan %} · prochain à {{ next_scan.strftime('%H:%M') }}{% endif %}
+  <p>{% if scan.scheduler_on %}Scan toutes les <b>{{ cfg.scan_interval_minutes }} min</b>{% if next_scan %} · prochain {{ next_scan | at_time }}{% endif %}
      {% else %}<b class="badc">Planificateur arrêté</b> : scans à la main seulement{% endif %}
      <span data-scan data-running="{{ 1 if scan.running else 0 }}" data-reload="1">{% if scan.running %} · <b class="pulse scan-text">scan en cours{% if scan.source %} ({{ scan.source }}){% endif %}… cette page se met à jour toute seule</b>{% endif %}</span><br>
      Résumé quotidien à <b>{{ '%02d:%02d' % cfg.digest_time }}</b> · alerte immédiate dès <b>{{ cfg.instant_threshold }}/100</b><br>

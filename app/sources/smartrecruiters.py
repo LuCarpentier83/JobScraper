@@ -5,6 +5,7 @@ from typing import Any
 
 import httpx
 
+from ..pay import iso_country
 from .base import Source, clean, looks_like_vie, request_json, strip_html
 
 API = "https://api.smartrecruiters.com/v1/companies/{cid}/postings"
@@ -32,7 +33,7 @@ class SmartRecruitersSource(Source):
                         title=title,
                         company=clean((p.get("company") or {}).get("name")) or self.name,
                         city=clean(loc.get("city")),
-                        country=clean(loc.get("country")).upper() if loc.get("country") else None,
+                        country=iso_country(clean(loc.get("country"))),
                         published_at=(p.get("releasedDate") or "")[:10] or None,
                         url=f"https://jobs.smartrecruiters.com/{cid}/{p['id']}",
                         raw=p,

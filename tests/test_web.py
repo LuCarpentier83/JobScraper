@@ -111,3 +111,49 @@ def test_suivi_actualiser_et_404(settings, monkeypatch):
 
         nf = c.get("/offre/inconnue")
         assert nf.status_code == 404 and "Retour aux offres" in nf.text
+
+
+def test_securite_web_notes_et_sources(settings, monkeypatch):
+    m = make_app(settings, monkeypatch)
+    # Offre avec URL dangereuse (javascript:) : jamais rendue dans href
+    bad = BusinessFranceSource("Business France", {}).offer(
+        "99", title="DATA ENGINEER SG", country="SINGAPOUR", city="SINGAPOUR", url="javascript:alert(1)"
+    )
+    bad["zone"] = "Singapour / Bangkok"
+    m.db.upsert_offer(bad, *score_offer(bad, m.settings.profile))
+
+    with TestClient(m.app) as c:
+        home = c.get("/?min=0")
+        assert home.headers["x-content-type-options"] == "nosniff"
+        assert home.headers["x-frame-options"] == "DENY"
+        assert home.headers["referrer-policy"] == "no-referrer"
+        assert "javascript:alert(1)" not in home.text
+        assert "/offre/Business%20France%3A1" in home.text
+        assert 'rel="noopener noreferrer"' in home.text
+
+        robots = c.get("/robots.txt")
+        assert robots.status_code == 200 and "Disallow: /" in robots.text
+
+        # Thales (phenom) affiché en « site carrière » et pas « phenom »
+        sources = c.get("/sources").text
+        assert "Thales" in sources and ">phenom<" not in sources
+
+        tok = csrf_of(home.text)
+        # /api/status vérifie le CSRF avant de parser le JSON, et renvoie 400 sur JSON invalide
+        assert c.post("/api/status", content="not-json").status_code == 403
+        assert c.post("/api/status", content="not-json", headers={"X-CSRF": tok}).status_code == 400
+
+        # Notes + statut sans JS (redirection encodée + 404 sur offre inconnue)
+        r_note = c.post("/offre/Business%20France%3A1/note", data={"csrf": tok, "note": "Relancer lundi"},
+                        follow_redirects=False)
+        assert r_note.status_code == 303 and r_note.headers["location"] == "/offre/Business%20France%3A1"
+        assert m.db.get_offer("Business France:1")["note"] == "Relancer lundi"
+        r_note_json = c.post("/offre/Business%20France%3A1/note", data={"csrf": tok, "note": "OK"},
+                             headers={"Accept": "application/json"})
+        assert r_note_json.status_code == 200 and r_note_json.json() == {"ok": True}
+        assert c.post("/offre/inconnue/note", data={"csrf": tok, "note": "x"}).status_code == 404
+
+        r_st = c.post("/offre/Business%20France%3A1/status", data={"csrf": tok, "status": "saved"},
+                      follow_redirects=False)
+        assert r_st.status_code == 303 and r_st.headers["location"] == "/offre/Business%20France%3A1"
+        assert c.post("/offre/inconnue/status", data={"csrf": tok, "status": "saved"}).status_code == 404

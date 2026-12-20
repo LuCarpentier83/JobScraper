@@ -12,13 +12,12 @@ import httpx
 from .config import Settings
 from .db import DB, now_iso
 from .listing import place_words
-from .notify import Telegram, format_offer
+from .notify import Telegram, _attr, _e, format_offer, safe_url
 from .scoring import score_offer, zone_label
 from .sources import SourceError, build_source
 from .sources.base import USER_AGENT, guess_duration
 
 log = logging.getLogger("vie.runner")
-
 
 
 def _due(cfg: dict[str, Any], last_started: str | None) -> bool:
@@ -84,45 +83,48 @@ class Runner:
         try:
             src = build_source(cfg)
             baseline = not self.db.source_has_offers(name)
-            offers = await src.fetch(client)
-            fresh = [o for o in offers if self.db.get_offer(o["uid"]) is None]
-            if fresh:
-                # On complète d'abord celles qui semblent dans le domaine
-                fresh.sort(key=lambda o: -score_offer(o, self.s.profile)[0])
-                try:
-                    await src.enrich(client, fresh)
-                except Exception as e:  # l'enrichissement est un bonus
-                    log.warning("%s : enrichissement impossible (%s)", name, e)
-            new = 0
-            for o in offers:
-                old = self.db.get_offer(o["uid"])
-                if old:  # infos récupérées lors d'un scan précédent (page de détail)
-                    for k in ("country", "published_at", "company", "duration", "start_date"):
-                        if not o.get(k) and old[k]:
-                            o[k] = old[k]
-                    # la carte ne donne qu'un extrait : on garde la description complète déjà lue
-                    if len(old["description"] or "") > len(o.get("description") or ""):
-                        o["description"] = old["description"]
-                if not o.get("duration"):
-                    o["duration"] = guess_duration(o.get("title"), o.get("description"))
-                score, why = score_offer(o, self.s.profile)
-                o["zone"] = zone_label(o, self.s.profile)
-                new += self.db.upsert_offer(o, score, why)
-            if baseline:
-                # Source ajoutée ou premier scan : son stock existant ne déclenche pas d'alerte,
-                # seules les offres publiées ensuite seront signalées.
-                uids = [o["uid"] for o in offers]
-                self.db.mark(uids, "notified_at")
-                self.db.mark(uids, "digested_at")
-                self.db.mark_baseline(uids)
-            closed = self.db.deactivate_missing(name, {o["uid"] for o in offers})
-            self.db.finish_run(run_id, True, fetched=len(offers), new=new, baseline=baseline)
-            log.info("%s : %d offres, %d nouvelles, %d retirées", name, len(offers), new, closed)
-            try:  # bonus : jamais une raison de faire échouer le scan
-                await self.backfill_details(src, name, client)
-            except Exception as e:
-                log.warning("%s : offres connues non complétées (%s)", name, e)
-            return {"source": name, "ok": True, "fetched": len(offers), "new": new, "baseline": baseline}
+            async with src.session():
+                offers = await src.fetch(client)
+                existing = self.db.existing_for_source(name)
+                fresh = [o for o in offers if o["uid"] not in existing]
+                if fresh:
+                    # On complète d'abord celles qui semblent dans le domaine
+                    fresh.sort(key=lambda o: -score_offer(o, self.s.profile)[0])
+                    try:
+                        await src.enrich(client, fresh)
+                    except Exception as e:  # l'enrichissement est un bonus
+                        log.warning("%s : enrichissement impossible (%s)", name, e)
+                batch: list[tuple[dict[str, Any], int, list[str]]] = []
+                for o in offers:
+                    old = existing.get(o["uid"])
+                    if old:  # infos récupérées lors d'un scan précédent (page de détail)
+                        for k in ("country", "city", "published_at", "company", "duration", "start_date", "pay"):
+                            if not o.get(k) and old[k]:
+                                o[k] = old[k]
+                        # la carte ne donne qu'un extrait : on garde la description complète déjà lue
+                        if len(old["description"] or "") > len(o.get("description") or ""):
+                            o["description"] = old["description"]
+                    if not o.get("duration"):
+                        o["duration"] = guess_duration(o.get("title"), o.get("description"))
+                    score, why = score_offer(o, self.s.profile)
+                    o["zone"] = zone_label(o, self.s.profile)
+                    batch.append((o, score, why))
+                new = await asyncio.to_thread(self.db.upsert_offers, batch)
+                if baseline:
+                    # Source ajoutée ou premier scan : son stock existant ne déclenche pas d'alerte,
+                    # seules les offres publiées ensuite seront signalées.
+                    uids = [o["uid"] for o in offers]
+                    self.db.mark(uids, "notified_at")
+                    self.db.mark(uids, "digested_at")
+                    self.db.mark_baseline(uids)
+                closed = self.db.deactivate_missing(name, {o["uid"] for o in offers})
+                self.db.finish_run(run_id, True, fetched=len(offers), new=new, baseline=baseline)
+                log.info("%s : %d offres, %d nouvelles, %d retirées", name, len(offers), new, closed)
+                try:  # bonus : jamais une raison de faire échouer le scan
+                    await self.backfill_details(src, name, client)
+                except Exception as e:
+                    log.warning("%s : offres connues non complétées (%s)", name, e)
+                return {"source": name, "ok": True, "fetched": len(offers), "new": new, "baseline": baseline}
         except Exception as e:
             msg = str(e) if isinstance(e, SourceError) else f"{type(e).__name__}: {e}"
             self.db.finish_run(run_id, False, error=msg)
@@ -215,12 +217,12 @@ class Runner:
         # Une offre déjà signalée sous une autre source (même poste publié deux fois) : pas de 2e alerte
         fresh, seen, echoes = [], set(), []
         for r in rows:
-            mates = self.db.duplicates_of(r["uid"])
-            if r["uid"] in seen or any(self.db.get_offer(u)["notified_at"] for u in mates if u != r["uid"]):
+            mates = self.db.duplicate_rows_of(r["uid"])
+            if r["uid"] in seen or any(m["notified_at"] for m in mates if m["uid"] != r["uid"]):
                 echoes.append(r["uid"])
             else:
                 fresh.append(r)
-            seen.update(mates)
+            seen.update(m["uid"] for m in mates)
         if echoes:
             self.db.mark(echoes, "notified_at")
         rows = fresh
@@ -229,17 +231,19 @@ class Runner:
         if not self.s.telegram_enabled:
             self.db.mark([r["uid"] for r in rows], "notified_at")
             return 0
+        to_send = rows[:10]
         blocks = []
-        for r in rows[:10]:
+        for r in to_send:
             why = json.loads(r["score_detail"] or "[]")
             reason = "; ".join(w for w in why if w.startswith("+") and not w.startswith("+0"))[:300]
-            blocks.append(format_offer(r, self.s.public_url) + (f"\n<i>{reason}</i>" if reason else ""))
-        title = "🔥 <b>Offre à ne pas rater</b>" if len(rows) == 1 else f"🔥 <b>{len(rows)} offres à ne pas rater</b>"
+            blocks.append(format_offer(r, self.s.public_url) + (f"\n<i>{_e(reason)}</i>" if reason else ""))
+        title = "🔥 <b>Offre à ne pas rater</b>" if len(to_send) == 1 else f"🔥 <b>{len(to_send)} offres à ne pas rater</b>"
         if len(rows) > 10:
-            title += " (les 10 meilleures)"
+            title += f" (10 sur {len(rows)})"
         if await self.tg.send_chunks(title, blocks):
-            self.db.mark([r["uid"] for r in rows], "notified_at")
-        return len(rows)
+            self.db.mark([r["uid"] for r in to_send], "notified_at")
+            return len(to_send)
+        return 0
 
     async def send_digest(self) -> int:
         rows = self.db.pending_digest(self.s.digest_min_score, self.s.elsewhere_digest_min_score)
@@ -254,26 +258,30 @@ class Runner:
         blocks = [format_offer(r, self.s.public_url, long=False) for r in rows[:25]]
         if len(rows) > 25:
             more = f"… et {len(rows) - 25} autres"
-            blocks.append(f'<a href="{self.s.public_url}/?new=1">{more}</a>' if self.s.public_url else more)
+            app_link = safe_url(self.s.public_url)
+            blocks.append(f'<a href="{_attr(app_link)}/?new=1">{more}</a>' if app_link else more)
         if await self.tg.send_chunks(header, blocks):
             self.db.mark([r["uid"] for r in rows], "digested_at")
-        return len(rows)
+            return len(rows)
+        return 0
 
     # ── Re-calcul des scores après modification du profil ───
     def rescore_all(self) -> int:
-        n = 0
+        durations: list[tuple[str, int]] = []
+        updates: list[tuple[str, int, list[str], str]] = []
         for r in self.db.all_for_rescore():
             o = dict(r)
             o["raw"] = json.loads(r["raw"] or "{}")
             if not o.get("duration"):  # durée écrite dans le titre ou la description
                 d = guess_duration(o.get("title"), o.get("description"))
                 if d:
-                    self.db.set_duration(r["uid"], d)
+                    durations.append((r["uid"], d))
                     o["duration"] = d
             score, why = score_offer(o, self.s.profile)
             zone = zone_label(o, self.s.profile) or ""
             if (score != r["score"] or json.dumps(why, ensure_ascii=False) != r["score_detail"]
                     or zone != (r["zone"] or "")):
-                self.db.update_score(r["uid"], score, why, zone)
-                n += 1
-        return n
+                updates.append((r["uid"], score, why, zone))
+        self.db.set_durations(durations)
+        self.db.update_scores(updates)
+        return len(updates)

@@ -14,7 +14,7 @@ from urllib.parse import quote
 
 import httpx
 
-from .base import Source, SourceError, clean, looks_like_vie
+from .base import Source, SourceError, clean, looks_like_vie, request_response
 
 MARK = "phApp.ddo = "
 
@@ -35,9 +35,12 @@ class PhenomSource(Source):
     max_pages = 8
     page_pause = 2.0
 
-    def normalize(self, j: dict[str, Any]) -> dict[str, Any]:
+    def normalize(self, j: dict[str, Any]) -> dict[str, Any] | None:
         base = self.cfg["url"].rstrip("/")
-        job_id = str(j.get("jobId") or j.get("reqId") or j.get("jobSeqNo"))
+        raw_id = j.get("jobId") or j.get("reqId") or j.get("jobSeqNo")
+        if not raw_id:
+            return None
+        job_id = str(raw_id)
         cat = j.get("category")
         return self.offer(
             job_id,
@@ -57,14 +60,13 @@ class PhenomSource(Source):
         out: dict[str, dict[str, Any]] = {}
         for page in range(self.max_pages):
             url = f"{base}/search-results?keywords={kw}" + (f"&from={page * self.page_size}" if page else "")
-            r = await client.get(url)
-            if r.status_code >= 400:
-                raise SourceError(f"GET {url} → HTTP {r.status_code}")
+            r = await request_response(client, "GET", url)
             total, jobs = parse_search(r.text)
             vie = [j for j in jobs if looks_like_vie(j.get("title"))]
             for j in vie:
                 o = self.normalize(j)
-                out.setdefault(o["uid"], o)
+                if o:
+                    out.setdefault(o["uid"], o)
             if not jobs or not vie or (page + 1) * self.page_size >= total:
                 break   # les VIE sont en tête : une page sans VIE = fin
             await asyncio.sleep(self.page_pause)

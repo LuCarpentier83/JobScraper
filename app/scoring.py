@@ -37,8 +37,8 @@ def _fold(s: str) -> str:
 @lru_cache(maxsize=512)
 def _pattern(kw: str) -> tuple[re.Pattern[str], bool]:
     """Sigles courts en majuscules (IA, AI, IT, R&D) : sensibles à la casse, mot entier.
-    Le reste : insensible à la casse et aux accents ; début de mot (« comptab » attrape « comptabilité »)."""
-    if kw.isupper() and len(kw) <= 4:
+    Le reste (y compris C++) : insensible à la casse et aux accents ; début de mot (« comptab » attrape « comptabilité »)."""
+    if kw.isupper() and len(kw) <= 4 and all(c.isalpha() or c == "&" for c in kw):
         return re.compile(r"(?<![\w])" + re.escape(kw) + r"(?![\w])"), True
     return re.compile(r"(?<![\w])" + re.escape(_fold(kw))), False
 
@@ -62,11 +62,34 @@ def _place(o: dict[str, Any]) -> str:
     return re.sub(r"[^a-z0-9]+", " ", place)
 
 
+def _norm_words(text: str | None) -> str:
+    return " " + re.sub(r"[^a-z0-9]+", " ", _fold(text or "")) + " "
+
+
 def _matches(place: str, names: list[str]) -> bool:
     """Un nom (ville ou pays, FR ou EN) apparaît comme mot(s) entier(s) dans le lieu de l'offre."""
     for n in names:
         key = " " + re.sub(r"[^a-z0-9]+", " ", _fold(n)).strip() + " "
         if key.strip() and key in place:
+            return True
+    return False
+
+
+# Termes régionaux génériques : ils classent une offre sans pays précis, mais ne doivent jamais
+# annuler une exclusion explicite (ex. « APAC - Shanghai » reste exclu).
+_BROAD_REGIONS = {"asia", "asie", "apac"}
+
+
+def _specific_destination_matches(o: dict[str, Any], profile: dict[str, Any]) -> bool:
+    """True si l'offre mentionne explicitement un pays ou une ville cible (hors termes génériques Asia/APAC)."""
+    place = _place(o)
+    title = _norm_words(o.get("title")) if o.get("kind") != "businessfrance" and o.get("title") else ""
+    for z in profile.get("destinations") or []:
+        if z.get("default"):
+            continue
+        names = [n for n in list(z.get("cities") or []) + list(z.get("countries") or [])
+                 if _fold(n).strip() not in _BROAD_REGIONS]
+        if _matches(place, names) or (title and _matches(title, names)):
             return True
     return False
 
@@ -84,7 +107,7 @@ def destination_of(o: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]
     # Sites carrières : le pays de la mission est souvent dans le titre
     # (« VIE - Ingénieur Electronicien - Inde », publiée au siège en France)
     if o.get("kind") != "businessfrance" and o.get("title"):
-        in_title = " " + re.sub(r"[^a-z0-9]+", " ", _fold(o["title"])) + " "
+        in_title = _norm_words(o["title"])
         for z in profile.get("destinations") or []:
             if not z.get("default") and _matches(in_title, list(z.get("cities") or []) + list(z.get("countries") or [])):
                 return z
@@ -95,18 +118,23 @@ def destination_of(o: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]
 
 
 def excluded_place(o: dict[str, Any], profile: dict[str, Any]) -> bool:
-    """Lieu exclu (countries_excluded / cities_excluded), sauf s'il est d'abord une de tes destinations
-    (« Hong Kong, China » reste Hong Kong)."""
+    """Lieu exclu (countries_excluded / cities_excluded), sauf s'il est d'abord une destination précise
+    (« Hong Kong, China » reste Hong Kong, mais « APAC - Shanghai » reste exclu)."""
     names = list(profile.get("countries_excluded") or []) + list(profile.get("cities_excluded") or [])
     if not names:
         return False
-    zone = destination_of(o, profile)
-    if zone and not zone.get("default"):
+    if _specific_destination_matches(o, profile):
         return False
-    return _matches(_place(o), names)
+    if _matches(_place(o), names):
+        return True
+    if o.get("kind") != "businessfrance" and o.get("title"):
+        return _matches(_norm_words(o["title"]), names)
+    return False
 
 
 def zone_label(o: dict[str, Any], profile: dict[str, Any]) -> str | None:
+    if excluded_place(o, profile):
+        return None
     z = destination_of(o, profile)
     return z["label"] if z and not z.get("default") else None
 

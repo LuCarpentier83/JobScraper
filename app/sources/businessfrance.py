@@ -13,13 +13,14 @@ détail (description complète, date de publication, indemnité mensuelle).
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 import logging
 import re
-from typing import Any
+from typing import Any, AsyncIterator
 
 import httpx
 
-from .base import Source, SourceError, clean, parse_eur
+from .base import USER_AGENT, Source, SourceError, clean, parse_eur
 
 log = logging.getLogger("vie")
 
@@ -27,6 +28,7 @@ SITE = "https://mon-vie-via.businessfrance.fr"
 SEARCH_URL = SITE + "/offres/recherche"
 CARD = "figcaption.offer-content"
 MORE_BUTTON = "a.see-more-btn"
+BLOCKED_RESOURCES = {"image", "font", "media"}
 
 # Lit toutes les cartes affichées (textContent : la casse d'origine, pas celle imposée par le CSS)
 JS_CARDS = r"""(sel) => [...document.querySelectorAll(sel)].map(c => {
@@ -95,9 +97,68 @@ class BusinessFranceSource(Source):
     detail_pause = 1.0
     detail_retry_wait = 30
 
+    def __init__(self, name: str, cfg: dict[str, Any]):
+        super().__init__(name, cfg)
+        self._keep_browser = False
+        self._pw: Any = None
+        self._browser: Any = None
+
     @property
     def offer_url(self) -> str:
         return self.cfg.get("offer_url", SITE + "/offres/{id}")
+
+    @asynccontextmanager
+    async def session(self) -> AsyncIterator[None]:
+        """Réutilise une seule instance Chromium pour fetch + enrich + backfill_details (démarrage paresseux)."""
+        self._keep_browser = True
+        try:
+            yield
+        finally:
+            self._keep_browser = False
+            if self._browser is not None:
+                try:
+                    await self._browser.close()
+                finally:
+                    self._browser = None
+            if self._pw is not None:
+                try:
+                    await self._pw.stop()
+                finally:
+                    self._pw = None
+
+    @asynccontextmanager
+    async def _browser_page(self) -> AsyncIterator[Any]:
+        try:
+            from playwright.async_api import async_playwright
+        except ImportError as e:  # pragma: no cover
+            raise SourceError("Playwright n'est pas installé (pip install playwright && playwright install chromium)") from e
+
+        launch_args = ["--disable-dev-shm-usage"]
+        ephemeral_pw = None
+        ephemeral_browser = None
+        if self._keep_browser:
+            if self._browser is None:
+                self._pw = await async_playwright().start()
+                self._browser = await self._pw.chromium.launch(headless=True, args=launch_args)
+            browser = self._browser
+        else:
+            ephemeral_pw = await async_playwright().start()
+            ephemeral_browser = await ephemeral_pw.chromium.launch(headless=True, args=launch_args)
+            browser = ephemeral_browser
+
+        page = await browser.new_page(locale="fr-FR", user_agent=USER_AGENT)
+        await page.route(
+            "**/*",
+            lambda route: route.abort() if route.request.resource_type in BLOCKED_RESOURCES else route.continue_(),
+        )
+        try:
+            yield page
+        finally:
+            await page.close()
+            if ephemeral_browser is not None:
+                await ephemeral_browser.close()
+            if ephemeral_pw is not None:
+                await ephemeral_pw.stop()
 
     def normalize_card(self, c: dict[str, Any]) -> dict[str, Any] | None:
         m = ID_RE.search(c.get("href") or "")
@@ -124,80 +185,68 @@ class BusinessFranceSource(Source):
     async def _scrape_cards(self) -> tuple[list[dict[str, Any]], int | None]:
         """Ouvre la recherche, affiche toutes les offres, renvoie (cartes brutes, total annoncé)."""
         try:
-            from playwright.async_api import TimeoutError as PwTimeout, async_playwright
+            from playwright.async_api import TimeoutError as PwTimeout
         except ImportError as e:  # pragma: no cover
             raise SourceError("Playwright n'est pas installé (pip install playwright && playwright install chromium)") from e
 
-        async with async_playwright() as p:
-            browser = await p.chromium.launch(headless=True)
+        async with self._browser_page() as page:
+            await page.goto(SEARCH_URL, wait_until="domcontentloaded", timeout=60_000)
             try:
-                page = await browser.new_page(locale="fr-FR")
-                await page.goto(SEARCH_URL, wait_until="domcontentloaded", timeout=60_000)
+                await page.wait_for_selector(CARD, timeout=30_000)
+            except PwTimeout as e:
+                raise SourceError("Aucune offre affichée sur la page de recherche (site modifié ?)") from e
+            m = TOTAL_RE.search(await page.inner_text("body"))
+            total = int(re.sub(r"\D", "", m.group(1))) if m else None
+
+            async def show_more(n: int) -> bool | None:
+                """Clique sur « Voir plus » : True si de nouvelles cartes sont apparues,
+                False si rien n'est venu (site qui freine), None s'il n'y a plus de bouton."""
+                button = page.locator(MORE_BUTTON)
+                if not await button.count():
+                    return None
                 try:
-                    await page.wait_for_selector(CARD, timeout=30_000)
-                except PwTimeout as e:
-                    raise SourceError("Aucune offre affichée sur la page de recherche (site modifié ?)") from e
-                m = TOTAL_RE.search(await page.inner_text("body"))
-                total = int(re.sub(r"\D", "", m.group(1))) if m else None
+                    await button.first.click(timeout=15_000)
+                    await page.wait_for_function(
+                        f"document.querySelectorAll('{CARD}').length > {n}", timeout=20_000)
+                    return True
+                except PwTimeout:
+                    return False
 
-                async def show_more(n: int) -> bool | None:
-                    """Clique sur « Voir plus » : True si de nouvelles cartes sont apparues,
-                    False si rien n'est venu (site qui freine), None s'il n'y a plus de bouton."""
-                    button = page.locator(MORE_BUTTON)
-                    if not await button.count():
-                        return None
-                    await button.first.click()
-                    try:
-                        await page.wait_for_function(
-                            f"document.querySelectorAll('{CARD}').length > {n}", timeout=20_000)
-                        return True
-                    except PwTimeout:
-                        return False
-
-                for _ in range(self.max_clicks):
-                    n = await page.locator(CARD).count()
-                    if total is not None and n >= total:
+            for _ in range(self.max_clicks):
+                n = await page.locator(CARD).count()
+                if total is not None and n >= total:
+                    break
+                grew = await show_more(n)
+                for wait in self.retry_waits if grew is False else ():
+                    log.info("Business France : le site freine (%d offres lues), pause de %d s", n, wait)
+                    await asyncio.sleep(wait)
+                    if grew := await show_more(n):
                         break
-                    grew = await show_more(n)
-                    for wait in self.retry_waits if grew is False else ():
-                        log.info("Business France : le site freine (%d offres lues), pause de %d s", n, wait)
-                        await asyncio.sleep(wait)
-                        if grew := await show_more(n):
-                            break
-                    if not grew:
-                        break
-                    await asyncio.sleep(self.click_pause)
-                cards = await page.evaluate(JS_CARDS, CARD)
-            finally:
-                await browser.close()
+                if not grew:
+                    break
+                await asyncio.sleep(self.click_pause)
+            cards = await page.evaluate(JS_CARDS, CARD)
         return cards, total
 
     async def _scrape_details(self, ids: list[str]) -> dict[str, dict[str, Any]]:
-        """Pages de détail des offres données → {id: {description, published_at}}. Silencieux en cas d'échec."""
-        from playwright.async_api import async_playwright
-
+        """Pages de détail des offres données → {id: {description, published_at, pay}}. Silencieux en cas d'échec."""
         out: dict[str, dict[str, Any]] = {}
         failures = 0
-        async with async_playwright() as p:
-            browser = await p.chromium.launch(headless=True)
-            try:
-                page = await browser.new_page(locale="fr-FR")
-                for oid in ids:
-                    try:
-                        await page.goto(f"{SITE}/offres/{oid}", wait_until="domcontentloaded", timeout=45_000)
-                        await page.wait_for_selector("section.detail_offre h1", timeout=20_000)
-                        d = await page.evaluate(JS_DETAIL)
-                        out[oid] = parse_detail(d.get("head", ""), d.get("parts") or [], d.get("pay"))
-                        failures = 0
-                    except Exception as e:
-                        failures += 1
-                        log.warning("Business France : détail %s illisible (%s)", oid, type(e).__name__)
-                        if failures >= 3:
-                            break  # 3 échecs d'affilée : site modifié ou bloqué, on n'insiste pas
-                        await asyncio.sleep(self.detail_retry_wait)  # souvent le site qui freine
-                    await asyncio.sleep(self.detail_pause)
-            finally:
-                await browser.close()
+        async with self._browser_page() as page:
+            for oid in ids:
+                try:
+                    await page.goto(self.offer_url.format(id=oid), wait_until="domcontentloaded", timeout=45_000)
+                    await page.wait_for_selector("section.detail_offre h1", timeout=20_000)
+                    d = await page.evaluate(JS_DETAIL)
+                    out[oid] = parse_detail(d.get("head", ""), d.get("parts") or [], d.get("pay"))
+                    failures = 0
+                except Exception as e:
+                    failures += 1
+                    log.warning("Business France : détail %s illisible (%s)", oid, type(e).__name__)
+                    if failures >= 3:
+                        break  # 3 échecs d'affilée : site modifié ou bloqué, on n'insiste pas
+                    await asyncio.sleep(self.detail_retry_wait)  # souvent le site qui freine
+                await asyncio.sleep(self.detail_pause)
         return out
 
     # ── Interface Source ─────────────────────────────────────

@@ -8,7 +8,7 @@ from urllib.parse import urljoin
 import httpx
 from bs4 import BeautifulSoup
 
-from .base import Source, SourceError, clean, looks_like_vie
+from .base import Source, SourceError, clean, looks_like_vie, request_response
 
 
 class HtmlSource(Source):
@@ -16,12 +16,10 @@ class HtmlSource(Source):
 
     async def fetch(self, client: httpx.AsyncClient) -> list[dict[str, Any]]:
         url = self.cfg["url"]
-        r = await client.get(url)
-        if r.status_code >= 400:
-            raise SourceError(f"GET {url} → HTTP {r.status_code}")
+        r = await request_response(client, "GET", url)
         soup = BeautifulSoup(r.text, "html.parser")
         items = soup.select(self.cfg["item_selector"])
-        out = []
+        seen: dict[str, dict[str, Any]] = {}
         require_vie = self.cfg.get("require_vie_in_title", True)
         for it in items:
             t_el = it.select_one(self.cfg.get("title_selector", "a")) or it
@@ -32,9 +30,10 @@ class HtmlSource(Source):
                 continue
             loc_sel = self.cfg.get("location_selector")
             loc = clean(it.select_one(loc_sel).get_text(" ")) if loc_sel and it.select_one(loc_sel) else None
-            ext = hashlib.sha1(href.encode()).hexdigest()[:16]
-            out.append(self.offer(ext, title=title, company=self.cfg.get("company", self.name),
-                                  city=loc, country=self.cfg.get("country"), url=href, raw={"href": href}))
+            key = f"{href}#{title}" if href == url else href
+            ext = hashlib.sha1(key.encode()).hexdigest()[:16]
+            seen.setdefault(ext, self.offer(ext, title=title, company=self.cfg.get("company", self.name),
+                                            city=loc, country=self.cfg.get("country"), url=href, raw={"href": href}))
         if not items:
             raise SourceError("Aucun élément trouvé : le sélecteur 'item_selector' ne correspond plus à la page")
-        return out
+        return list(seen.values())

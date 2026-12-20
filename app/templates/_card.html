@@ -1,7 +1,8 @@
+{% set href = o.url | safe_url %}
 <article class="card status-{{ o.status }} {{ 'inactive' if not o.active }}" data-uid="{{ o.uid }}" data-current="{{ o.status }}">
-  <a class="score {{ o.score | score_class }}" href="/offre/{{ o.uid }}" title="Pourquoi cette note ?">{{ o.score }}</a>
+  <a class="score {{ o.score | score_class }}" href="/offre/{{ o.uid | quote_uid }}" title="Pourquoi cette note ?">{{ o.score }}</a>
   <div class="body">
-    <a class="title" href="/offre/{{ o.uid }}">{{ o.title }}</a>
+    <a class="title" href="/offre/{{ o.uid | quote_uid }}">{{ o.title }}</a>
     <div class="sub">
       {% if o.company %}<span class="company">{{ o.company | soft_case }}</span>{% endif %}
       {% if o.place %}<span class="place">{{ o.place }}</span>{% endif %}
@@ -21,7 +22,7 @@
   <div class="actions">
     <button class="act save {{ 'on' if o.status == 'saved' }}" type="button" data-status="saved" aria-pressed="{{ 'true' if o.status == 'saved' else 'false' }}" title="Favori" aria-label="Favori"><svg class="i star" aria-hidden="true"><use href="#i-star"/></svg></button>
     <button class="act applied {{ 'on' if o.status == 'applied' }}" type="button" data-status="applied" aria-pressed="{{ 'true' if o.status == 'applied' else 'false' }}" title="J'ai postulé" aria-label="J'ai postulé"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg></button>
-    {% if o.url %}<a class="act link" href="{{ o.url }}" target="_blank" rel="noopener" title="Ouvrir l'offre" aria-label="Ouvrir l'offre"><svg class="i" aria-hidden="true"><use href="#i-out"/></svg></a>{% endif %}
+    {% if href %}<a class="act link" href="{{ href }}" target="_blank" rel="noopener noreferrer" title="Ouvrir l'offre" aria-label="Ouvrir l'offre"><svg class="i" aria-hidden="true"><use href="#i-out"/></svg></a>{% endif %}
     <button class="act hide {{ 'on' if o.status == 'hidden' }}" type="button" data-status="hidden" aria-pressed="{{ 'true' if o.status == 'hidden' else 'false' }}" title="Masquer" aria-label="Masquer"><svg class="i" aria-hidden="true"><use href="#i-hide"/></svg></button>
   </div>
 </article>

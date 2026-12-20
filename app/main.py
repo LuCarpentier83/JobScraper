@@ -11,20 +11,21 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 from fastapi import FastAPI, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
 from .config import load_settings
 from .db import DB, STATUSES
+from .notify import safe_url
 from .pay import country_name, eur, pay_of
 from .runner import Runner, next_try
 from .scoring import _fold, _matches, destination_of
@@ -51,6 +52,9 @@ MANUAL_COOLDOWN = timedelta(minutes=15)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    interrupted = db.cleanup_interrupted_runs()
+    if interrupted:
+        log.warning("%d scan(s) interrompu(s) clôturé(s) au démarrage", interrupted)
     changed = runner.rescore_all()
     if changed:
         log.info("Profil modifié : %d scores recalculés", changed)
@@ -66,6 +70,9 @@ async def lifespan(app: FastAPI):
     else:
         log.info("Planificateur désactivé (DISABLE_SCHEDULER=1) : scans à la main seulement")
     yield
+    task = getattr(app.state, "scan_task", None)
+    if task and not task.done():
+        task.cancel()
     if scheduler.running:
         scheduler.shutdown(wait=False)
 
@@ -73,6 +80,17 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="VIE Watch", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(SessionMiddleware, secret_key=SECRET, session_cookie="viewatch",
                    max_age=60 * 60 * 24 * 30, same_site="lax", https_only=settings.cookie_secure)
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    return response
+
+
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 templates = Jinja2Templates(directory=HERE / "templates")
 
@@ -115,19 +133,21 @@ def day_month(s: str | None) -> str:
         d = datetime.fromisoformat(s[:10])
     except ValueError:
         return s[:10]
-    return d.strftime("%d/%m" if d.year == datetime.now().year else "%d/%m/%y")
+    return d.strftime("%d/%m" if d.year == datetime.now(TZ).year else "%d/%m/%y")
 
 
-def ago(s: str | None) -> str:
+def ago(s: str | None, prefix: bool = True) -> str:
     d = parse_utc(s)
     if not d:
         return s or ""
     sec = (datetime.now(timezone.utc) - d).total_seconds()
     if sec < 3600:
-        return f"il y a {max(1, int(sec // 60))} min"
-    if sec < 86400:
-        return f"il y a {int(sec // 3600)} h"
-    return f"il y a {int(sec // 86400)} j"
+        span = f"{max(1, int(sec // 60))} min"
+    elif sec < 86400:
+        span = f"{int(sec // 3600)} h"
+    else:
+        span = f"{int(sec // 86400)} j"
+    return f"il y a {span}" if prefix else span
 
 
 def at_time(d: datetime | None) -> str:
@@ -177,6 +197,11 @@ def soft_case(s: str | None) -> str:
         else:
             out.append(w.title())
     return " ".join(out)
+
+
+def quote_uid(uid: str | None) -> str:
+    """Encode un identifiant d'offre pour un chemin URL (espaces, /, ?, #…)."""
+    return quote(str(uid or ""), safe="")
 
 
 # ── Lieu affiché ──────────────────────────────────────────────
@@ -234,7 +259,8 @@ templates.env.globals.update(loop_zone_index=lambda z: _zone_order.index(z) if z
 templates.env.filters["eur"] = eur
 templates.env.filters.update(local_dt=local_dt, short_date=short_date, day_month=day_month, ago=ago,
                              score_class=score_class, at_time=at_time, country_name=country_name,
-                             fromjson=lambda s: json.loads(s or "[]"), soft_case=soft_case)
+                             fromjson=lambda s: json.loads(s or "[]"), soft_case=soft_case,
+                             quote_uid=quote_uid, safe_url=safe_url)
 
 
 # ── Sécurité ──────────────────────────────────────────────────
@@ -266,9 +292,26 @@ def safe_next(target: str, default: str = "/") -> str:
     return default
 
 
+def _log_task_error(task: asyncio.Task[Any]) -> None:
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc:
+        log.error("Échec du scan en arrière-plan : %s", exc, exc_info=exc)
+
+
 # ── État des scans ────────────────────────────────────────────
-SOURCE_KINDS = {"businessfrance": "site public", "iagora": "agrégateur", "workday": "site carrière",
-                "smartrecruiters": "site carrière", "html": "site carrière"}
+SOURCE_KINDS = {
+    "businessfrance": "site public",
+    "iagora": "agrégateur",
+    "workday": "site carrière",
+    "phenom": "site carrière",
+    "smartrecruiters": "site carrière",
+    "greenhouse": "site carrière",
+    "workable": "site carrière",
+    "societegenerale": "site carrière",
+    "html": "site carrière",
+}
 
 
 def source_state(cfg: dict[str, Any], run: Any) -> dict[str, Any]:
@@ -279,7 +322,7 @@ def source_state(cfg: dict[str, Any], run: Any) -> dict[str, Any]:
     elif not run:
         state = "never"
     elif run["ok"] is None:
-        state = "running"
+        state = "running" if runner.running else "failed"
     elif run["ok"]:
         state = "ok"
     elif "429" in (run["error"] or ""):
@@ -326,7 +369,8 @@ def scan_state() -> dict[str, Any]:
         "running": runner.running, "source": runner.current_source,
         "last_ok": last_ok.strftime("%Y-%m-%d %H:%M:%S") if last_ok else None,
         "failed": [n for n in regular if states[n]["state"] == "failed"],
-        "failed_at": max((states[n]["run"]["finished_at"] for n in regular if states[n]["state"] == "failed"), default=None),
+        "failed_at": max((states[n]["run"]["finished_at"] or states[n]["run"]["started_at"]
+                          for n in regular if states[n]["state"] == "failed"), default=None),
         "stale": bool(last_ok) and not runner.running and datetime.now(timezone.utc) - last_ok > stale_after,
         "slowed": slowed, "slowed_retry": retry,
         "scheduler_on": scheduler.running,
@@ -349,7 +393,17 @@ def render(request: Request, name: str, status_code: int = 200, **ctx) -> HTMLRe
 # ── Pages ─────────────────────────────────────────────────────
 @app.get("/healthz")
 async def healthz():
-    return {"ok": True}
+    try:
+        if db.ping():
+            return {"ok": True}
+    except Exception as e:
+        log.error("Healthcheck DB en échec : %s", e)
+    raise HTTPException(503, "Base de données indisponible")
+
+
+@app.get("/robots.txt", response_class=PlainTextResponse)
+async def robots():
+    return "User-agent: *\nDisallow: /\n"
 
 
 PAGE = 40
@@ -407,16 +461,19 @@ async def offer_detail(request: Request, uid: str):
     if not row:
         raise HTTPException(404, "Offre introuvable")
     o = decorate(row, db.pay_by_country())
-    o["also"] = [dict(db.get_offer(u)) for u in db.duplicates_of(uid) if u != uid]
+    o["also"] = [r for r in db.duplicate_rows_of(uid) if r["uid"] != uid]
     return render(request, "offer.html", o=o, why=json.loads(o["score_detail"] or "[]"),
                   tags=json.loads(o["tags"] or "[]"), stale_days=settings.stale_days)
 
 
 @app.post("/api/status")
 async def api_status(request: Request):
-    body = await request.json()
     check_csrf(request, request.headers.get("x-csrf"))
-    if body.get("status") not in STATUSES or not db.get_offer(body.get("uid", "")):
+    try:
+        body = await request.json()
+    except (ValueError, TypeError):
+        raise HTTPException(400, "JSON invalide")
+    if not isinstance(body, dict) or body.get("status") not in STATUSES or not db.get_offer(str(body.get("uid", ""))):
         raise HTTPException(400, "Requête invalide")
     uids = db.set_status(body["uid"], body["status"])
     return JSONResponse({"ok": True, "uids": uids})
@@ -429,10 +486,11 @@ def wants_json(request: Request) -> bool:
 @app.post("/offre/{uid:path}/note")
 async def save_note(request: Request, uid: str, note: str = Form(""), csrf: str = Form("")):
     check_csrf(request, csrf)
-    db.set_note(uid, note)
+    if not db.set_note(uid, note):
+        raise HTTPException(404, "Offre introuvable")
     if wants_json(request):
         return JSONResponse({"ok": True})
-    return RedirectResponse(f"/offre/{uid}", status_code=303)
+    return RedirectResponse(f"/offre/{quote_uid(uid)}", status_code=303)
 
 
 @app.post("/offre/{uid:path}/status")
@@ -441,8 +499,10 @@ async def save_status(request: Request, uid: str, status: str = Form(...), csrf:
     check_csrf(request, csrf)
     if status not in STATUSES:
         raise HTTPException(400)
+    if not db.get_offer(uid):
+        raise HTTPException(404, "Offre introuvable")
     db.set_status(uid, status)
-    return RedirectResponse(f"/offre/{uid}", status_code=303)
+    return RedirectResponse(f"/offre/{quote_uid(uid)}", status_code=303)
 
 
 @app.get("/sources", response_class=HTMLResponse)
@@ -482,7 +542,9 @@ async def scan_now(request: Request, csrf: str = Form(""), next: str = Form("/so
             text += f" {names} : un seul essai par jour" + (f", prochain vers {at_time(first)}." if first else ".")
         flash(request, "ok", text)
         # on garde la tâche : sans référence, Python pourrait l'arrêter en route
-        app.state.scan_task = asyncio.create_task(runner.scan_all())
+        task = asyncio.create_task(runner.scan_all())
+        task.add_done_callback(_log_task_error)
+        app.state.scan_task = task
         await asyncio.sleep(0)  # laisse le scan démarrer avant d'afficher la page
     return RedirectResponse(dest, status_code=303)
 

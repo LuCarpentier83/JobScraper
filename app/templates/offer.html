@@ -28,10 +28,11 @@
   {% if not o.active %}<div class="alert warn">Cette offre n'apparaît plus sur la source : elle a sans doute été pourvue ou retirée.</div>{% endif %}
   {% if o.active and o.unseen_days >= 2 %}<div class="alert warn">Pas revue sur {{ o.source }} depuis {{ o.unseen_days }} jours (site qui bloque les robots ?) : elle sera retirée au bout de {{ stale_days }} jours si elle ne réapparaît pas.</div>{% endif %}
 
+  {% set href = o.url | safe_url %}
   <div class="detail-actions" data-uid="{{ o.uid }}" data-current="{{ o.status }}">
-    {% if o.url %}<a class="btn primary" href="{{ o.url }}" target="_blank" rel="noopener">Voir et postuler <svg class="i" aria-hidden="true"><use href="#i-out"/></svg></a>{% endif %}
+    {% if href %}<a class="btn primary" href="{{ href }}" target="_blank" rel="noopener noreferrer">Voir et postuler <svg class="i" aria-hidden="true"><use href="#i-out"/></svg></a>{% endif %}
     {% for s, l, ic in [('saved', 'Favori', 'star'), ('applied', 'Postulé', 'check'), ('hidden', 'Masquer', 'hide')] %}
-    <form method="post" action="/offre/{{ o.uid }}/status">
+    <form method="post" action="/offre/{{ o.uid | quote_uid }}/status">
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="status" value="{{ 'new' if o.status == s else s }}">
       <button class="btn toggle {{ 'on' if o.status == s }}" type="submit" data-status="{{ s }}" aria-pressed="{{ 'true' if o.status == s else 'false' }}"><svg class="i {{ ic }}" aria-hidden="true"><use href="#i-{{ ic }}"/></svg>{{ l }}</button>
     </form>
@@ -42,11 +43,11 @@
   {% if o.description %}
   <h2>Description</h2>
   <div class="desc">{{ o.description }}</div>
-  {% if o.truncated and o.url %}<p class="small"><a class="ext" href="{{ o.url }}" target="_blank" rel="noopener">Lire l'offre complète sur {{ o.source }} ↗</a></p>{% endif %}
+  {% if o.truncated and href %}<p class="small"><a class="ext" href="{{ href }}" target="_blank" rel="noopener noreferrer">Lire l'offre complète sur {{ o.source }} ↗</a></p>{% endif %}
   {% endif %}
 
   <h2>Mes notes</h2>
-  <form method="post" action="/offre/{{ o.uid }}/note" class="note">
+  <form method="post" action="/offre/{{ o.uid | quote_uid }}/note" class="note">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <textarea name="note" rows="4" placeholder="Contact, date de candidature, relance…">{{ o.note or '' }}</textarea>
     <div class="note-row"><button class="btn" type="submit">Enregistrer</button><span class="saved muted small" role="status"></span></div>
@@ -59,7 +60,7 @@
 
   <p class="provenance muted small">
     {{ o.source }} · repérée le {{ o.first_seen | local_dt('%d/%m/%Y à %H:%M') }}
-    {% if o.also %}<br>Aussi publiée sur {% for a in o.also %}{% if a.url %}<a href="{{ a.url }}" target="_blank" rel="noopener">{{ a.source }}</a>{% else %}{{ a.source }}{% endif %}{{ ', ' if not loop.last }}{% endfor %} : favori, postulé et masqué s'appliquent à toutes les copies.{% endif %}
+    {% if o.also %}<br>Aussi publiée sur {% for a in o.also %}{% set aurl = a.url | safe_url %}{% if aurl %}<a href="{{ aurl }}" target="_blank" rel="noopener noreferrer">{{ a.source }}</a>{% else %}{{ a.source }}{% endif %}{{ ', ' if not loop.last }}{% endfor %} : favori, postulé et masqué s'appliquent à toutes les copies.{% endif %}
   </p>
 </section>
 {% endblock %}

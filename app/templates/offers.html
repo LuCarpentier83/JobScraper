@@ -6,7 +6,7 @@
     {% if scan.running %}<b class="pulse">Recherche de nouvelles offres…</b>{% if scan.source %} ({{ scan.source }}){% endif %}
     {% elif scan.last_ok %}Mis à jour {{ scan.last_ok | ago }}
     {% else %}Pas encore de scan réussi{% endif %}
-    {% if scan.slowed and not scan.running %}<span class="muted slowed"> ·{{ scan.slowed | length }} site{{ 's' if scan.slowed|length > 1 }} carrière{{ 's' if scan.slowed|length > 1 }} freiné{{ 's' if scan.slowed|length > 1 }}{% if scan.slowed_retry %}, réessai {{ scan.slowed_retry | at_time }}{% endif %}</span>{% endif %}
+    {% if scan.slowed and not scan.running %}<span class="muted slowed"> · {{ scan.slowed | length }} site{{ 's' if scan.slowed|length > 1 }} carrière{{ 's' if scan.slowed|length > 1 }} freiné{{ 's' if scan.slowed|length > 1 }}{% if scan.slowed_retry %}, réessai {{ scan.slowed_retry | at_time }}{% endif %}</span>{% endif %}
   </span>
   <form method="post" action="/scan" class="scan-form">
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ here }}">
@@ -17,7 +17,7 @@
 {% if scan.failed %}
 <a class="alert bad" href="/sources"><b>{{ scan.failed | join(', ') }}</b> : échec du dernier scan ({{ scan.failed_at | ago }}). Détails →</a>
 {% elif scan.stale %}
-<a class="alert warn" href="/sources">Aucune mise à jour depuis {{ (scan.last_ok | ago)[7:] }}{% if not scan.scheduler_on %} : le planificateur est arrêté{% else %} : le Mac ou le conteneur est peut-être arrêté{% endif %}. Détails →</a>
+<a class="alert warn" href="/sources">Aucune mise à jour depuis {{ scan.last_ok | ago(False) }}{% if not scan.scheduler_on %} : le planificateur est arrêté{% else %} : le Mac ou le conteneur est peut-être arrêté{% endif %}. Détails →</a>
 {% endif %}
 
 {# formulaire des filtres (les menus y sont rattachés par form="f") #}

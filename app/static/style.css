@@ -74,7 +74,7 @@ code { font-family: var(--mono); font-size: .88em; background: var(--tint); padd
 }
 .on .i.star { fill: currentColor; }
 
-/* ── En-tête : bandeau cobalt ─────────────────────────── */
+/* ── En-tête : bandeau graphite ───────────────────────── */
 .top {
   position: sticky; top: 0; z-index: 5;
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
@@ -212,8 +212,8 @@ details.more summary:hover { color: var(--ink); }
 .btn.small { min-height: 36px; padding: 0 12px; font-size: 14px; gap: 6px; }
 .btn.small .i { width: 16px; height: 16px; }
 
-/* ── Zones : une seule rangée (défilante sur téléphone) ── */
-.zones { display: flex; gap: 8px; padding-top: 4px; }
+/* ── Zones : passage à la ligne sur grand écran (défilantes sur téléphone) ── */
+.zones { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 4px; }
 .zones a {
   flex: none; display: inline-flex; align-items: center; gap: 7px; min-height: 40px; padding: 0 15px;
   border: 1px solid var(--line-2); border-radius: 999px; white-space: nowrap; text-decoration: none;
@@ -437,7 +437,7 @@ details.history[open] summary { margin-bottom: 12px; }
   details.more summary { font-size: 14.5px; }
   /* une rangée qui défile jusqu'au bord de l'écran : la puce coupée montre qu'il y en a d'autres */
   .zones {
-    gap: 6px; margin: 0 -16px; padding: 2px 16px; overflow-x: auto; scrollbar-width: none;
+    flex-wrap: nowrap; gap: 6px; margin: 0 -16px; padding: 2px 16px; overflow-x: auto; scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
   }
   .zones::-webkit-scrollbar { display: none; }

@@ -141,6 +141,9 @@ class IagoraSource(Source):
                 return r.content
             except httpx.HTTPError as e:
                 last = e
+                if isinstance(e, httpx.HTTPStatusError) and e.response is not None \
+                        and 400 <= e.response.status_code < 500 and e.response.status_code != 429:
+                    break  # inutile d'insister sur une 404/403
                 await asyncio.sleep(5 * (attempt + 1))
         raise SourceError(f"GET {url} → {last}")
 

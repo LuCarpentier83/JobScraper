@@ -11,6 +11,20 @@ import re
 import unicodedata
 from typing import Any
 
+# Codes pays ISO 2 lettres (SmartRecruiters, etc.) → nom anglais reconnu par config.yaml
+ISO_COUNTRIES = {
+    "SG": "SINGAPORE", "TH": "THAILAND", "JP": "JAPAN", "KR": "SOUTH KOREA",
+    "TW": "TAIWAN", "HK": "HONG KONG", "VN": "VIETNAM", "MY": "MALAYSIA",
+    "ID": "INDONESIA", "PH": "PHILIPPINES", "KH": "CAMBODIA", "LA": "LAOS",
+    "MM": "MYANMAR", "BN": "BRUNEI", "AU": "AUSTRALIA", "NZ": "NEW ZEALAND",
+    "CN": "CHINA", "IN": "INDIA", "FR": "FRANCE", "DE": "GERMANY",
+    "GB": "UNITED KINGDOM", "UK": "UNITED KINGDOM", "US": "UNITED STATES",
+    "BE": "BELGIUM", "NL": "NETHERLANDS", "ES": "SPAIN", "IT": "ITALY",
+    "CH": "SWITZERLAND", "CA": "CANADA", "LU": "LUXEMBOURG", "PL": "POLAND",
+    "SE": "SWEDEN", "RO": "ROMANIA", "CZ": "CZECH REPUBLIC", "MA": "MOROCCO",
+    "CG": "CONGO",
+}
+
 # Pays écrits en anglais par iAgora et les sites carrières → nom utilisé par Business France
 COUNTRY_ALIASES = {
     "SINGAPORE": "SINGAPOUR", "THAILAND": "THAILANDE", "JAPAN": "JAPON",
@@ -35,10 +49,20 @@ COUNTRY_NAMES = {
 }
 
 
+def iso_country(country: str | None) -> str | None:
+    """« sg » → « SINGAPORE » ; si déjà un nom de pays, le laisse en majuscules."""
+    s = (country or "").strip().upper()
+    if not s:
+        return None
+    return ISO_COUNTRIES.get(s, s)
+
+
 def country_key(country: str | None) -> str:
-    """« Thaïlande », « THAILAND » → « THAILANDE » (majuscules, sans accents, alias anglais)."""
+    """« Thaïlande », « THAILAND », « SG » → clé normalisée (majuscules, sans accents)."""
     s = unicodedata.normalize("NFKD", country or "")
     s = " ".join("".join(c for c in s if not unicodedata.combining(c)).upper().split())
+    if s in ISO_COUNTRIES:
+        s = ISO_COUNTRIES[s]
     return COUNTRY_ALIASES.get(s, s)
 
 
@@ -60,6 +84,8 @@ def country_spellings(key: str) -> set[str]:
 
 
 def is_country(word: str) -> bool:
+    if len(word.strip()) <= 2:
+        return False
     key = country_key(word)
     return key in COUNTRY_NAMES or key in COUNTRY_ALIASES.values()
 

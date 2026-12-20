@@ -518,3 +518,226 @@ def test_offres_perimees_retirees(tmp_path):
     assert db.deactivate_stale(7) == ["S:ancienne"]
     with db.conn() as c:
         assert [r[0] for r in c.execute("SELECT external_id FROM offers WHERE active=1")] == ["vue"]
+
+
+# ── Correctifs d'audit : scoring, Telegram, runs orphelins, scrapers ──
+def test_audit_scoring_edge_cases(settings):
+    p = settings.profile
+    # APAC / Asia ne doit pas contourner l'exclusion Chine/Inde, y compris via le titre
+    apac_shanghai = {"kind": "workday", "title": "VIE Software Engineer APAC - Shanghai", "city": None, "country": None}
+    assert score_offer(apac_shanghai, p)[0] == 0
+    assert zone_label(apac_shanghai, p) is None
+    india_title = {"kind": "workday", "title": "VIE Software Engineer - India", "city": None, "country": None}
+    assert score_offer(india_title, p)[0] == 0
+    # Mais une offre générique APAC sans pays exclu reste classée en Asie du Sud-Est
+    apac_only = {"kind": "workday", "title": "VIE Software Engineer APAC", "city": "Asia", "country": None}
+    assert zone_label(apac_only, p) == "Asie du Sud-Est" and score_offer(apac_only, p)[0] >= settings.instant_threshold
+    # C++ en minuscules dans la description est reconnu
+    cpp = bf(bf_card(1, "SOFTWARE ENGINEER", excerpt="Développement en c++ et linux"))
+    _, why = score_offer(cpp, p)
+    assert any("C++" in w for w in why), why
+    # « support » / « customer » isolés dans la description ne pénalisent plus un poste dev
+    dev_desc = bf(bf_card(2, "SOFTWARE ENGINEER", country="AUSTRALIE", city="SYDNEY",
+                          excerpt="Support the engineering team and meet customer needs."))
+    dev_plain = bf(bf_card(3, "SOFTWARE ENGINEER", country="AUSTRALIE", city="SYDNEY",
+                           excerpt="Build distributed systems."))
+    assert score_offer(dev_desc, p)[0] == score_offer(dev_plain, p)[0]
+    # Un vrai poste support reste pénalisé
+    sup = bf(bf_card(4, "CUSTOMER SUPPORT ENGINEER", country="SINGAPOUR", city="SINGAPOUR"))
+    dev_sg = bf(bf_card(5, "SOFTWARE ENGINEER", country="SINGAPOUR", city="SINGAPOUR"))
+    assert score_offer(sup, p)[0] < score_offer(dev_sg, p)[0]
+
+
+def test_telegram_escaping_network_errors_and_batch_limit(settings):
+    from app.notify import Telegram, format_offer, safe_url
+    assert safe_url("https://example.com/a") == "https://example.com/a"
+    assert safe_url("javascript:alert(1)") is None
+
+    # Échappement des attributs href (guillemets) et blocage javascript:
+    html_msg = format_offer({
+        "uid": "Business France:1", "title": "R&D <Engineer>", "score": 85, "company": "A&B",
+        "city": "Tokyo", "country": "JAPAN", "duration": 12, "start_date": None, "candidates": None,
+        "source": "Business France", "url": 'https://example.com/?a="1"&b=2',
+    }, app_url="https://vie.example.test")
+    assert "&lt;Engineer&gt;" in html_msg and "R&amp;D" in html_msg and "&quot;1&quot;" in html_msg
+    assert "Business%20France%3A1" in html_msg
+
+    # Erreur réseau attrapée proprement (ne lève pas d'exception)
+    def broken_net(req: httpx.Request):
+        raise httpx.ConnectError("network down", request=req)
+
+    tg = Telegram("TOKEN", "42")
+    tg.transport = httpx.MockTransport(broken_net)
+    assert asyncio.run(tg.send("hello")) is False
+
+    # send_instant : échappe R&D dans reason et ne marque notifiées que les 10 offres envoyées
+    db = DB(settings.db_path)
+    runner = Runner(settings, db)
+    sent = []
+    runner.tg.transport = httpx.MockTransport(
+        lambda req: (sent.append(json.loads(req.content)["text"]), httpx.Response(200, json={"ok": True}))[1]
+    )
+    for i in range(12):
+        o = bf(bf_card(100 + i, f"R&D SOFTWARE ENGINEER {i}"))
+        o["zone"] = zone_label(o, settings.profile)
+        db.upsert_offer(o, *score_offer(o, settings.profile))
+    count = asyncio.run(runner.send_instant())
+    assert count == 10 and len(sent) >= 1
+    assert "R&amp;D" in "\n".join(sent)
+    with db.conn() as c:
+        notified = c.execute("SELECT COUNT(*) FROM offers WHERE notified_at IS NOT NULL").fetchone()[0]
+    assert notified == 10
+
+
+def test_cleanup_interrupted_runs(tmp_path):
+    db = DB(tmp_path / "t.db")
+    run_id = db.start_run("Business France")
+    assert db.last_runs()[0]["ok"] is None
+    assert db.cleanup_interrupted_runs() == 1
+    row = db.last_runs()[0]
+    assert row["id"] == run_id and row["ok"] == 0 and row["finished_at"] is not None
+    assert "interrompu" in (row["error"] or "").lower()
+
+
+def test_smartrecruiters_fetch_and_enrich(settings):
+    from app.pay import country_key, is_country
+    from app.sources.smartrecruiters import SmartRecruitersSource
+
+    assert country_key("SG") == "SINGAPOUR" and country_key("AU") == "AUSTRALIE"
+    assert not is_country("IT") and is_country("Japan")
+
+    def handler(req: httpx.Request):
+        if req.url.path.endswith("/postings"):
+            return httpx.Response(200, json={
+                "totalFound": 2,
+                "content": [
+                    {"id": "sr1", "name": "VIE Data Engineer", "company": {"name": "ACME"},
+                     "location": {"city": "Changi", "country": "sg"}, "releasedDate": "2026-12-01T10:00:00Z"},
+                    {"id": "sr2", "name": "Office Manager", "location": {"city": "Paris", "country": "fr"}},
+                ],
+            })
+        return httpx.Response(200, json={
+            "jobAd": {"sections": {"jobDescription": {"text": "<p>Build <b>ML</b> pipelines.</p>"}}},
+        })
+
+    src = SmartRecruitersSource("ACME", {"company_id": "ACME", "search": ["VIE"]})
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
+            offers = await src.fetch(c)
+            await src.enrich(c, offers)
+            return offers
+
+    offers = asyncio.run(run())
+    assert len(offers) == 1 and offers[0]["uid"] == "ACME:sr1" and offers[0]["country"] == "SINGAPORE"
+    assert zone_label(offers[0], settings.profile) == "Singapour / Bangkok"
+    assert score_offer(offers[0], settings.profile)[0] >= settings.instant_threshold
+    assert offers[0]["description"] == "Build ML pipelines."
+
+
+def test_societegenerale_greenhouse_and_workable(settings):
+    from app.sources.societegenerale import SocieteGeneraleSource
+    from app.sources.greenhouse import GreenhouseSource
+    from app.sources.workable import WorkableSource
+
+    sg_list = """<main class="items-list">
+    <div data-offer-id="26000HK1" data-offer-bu-name="IT (Information Technology)" data-offer-term-entity="SG HK">
+      <a href="https://careers.societegenerale.com/en/job-offers/vie-data-scientist-26000HK1-en">V.I.E. Data Scientist</a>
+      <div class="tags"><span class="nobreak">Hong Kong, Hong Kong</span><span class="nobreak">International Volunteer Program</span></div>
+    </div>
+    <div data-offer-id="26000PERM" data-offer-bu-name="IT">
+      <a href="https://careers.societegenerale.com/en/job-offers/dev-26000PERM-en">Senior Java Developer</a>
+      <div class="tags"><span class="nobreak">Paris, France</span><span class="nobreak">Permanent contract</span></div>
+    </div></main>"""
+    sg_detail = """<html><head><script type="application/ld+json">
+    {"@type":"JobPosting","datePosted":"2026-12-18","description":"<p>Python and <b>ML</b> models in HK.</p>"}
+    </script></head><body></body></html>"""
+
+    def sg_handler(req: httpx.Request):
+        return httpx.Response(200, text=sg_detail if "26000HK1" in str(req.url) else sg_list)
+
+    sg_src = SocieteGeneraleSource("Société Générale", {})
+    sg_src.detail_pause = 0
+
+    async def run_sg():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(sg_handler)) as c:
+            offs = await sg_src.fetch(c)
+            await sg_src.enrich(c, offs)
+            return offs
+
+    sg_offers = asyncio.run(run_sg())
+    assert len(sg_offers) == 1 and sg_offers[0]["uid"] == "Société Générale:26000HK1"
+    assert sg_offers[0]["country"] == "Hong Kong" and sg_offers[0]["published_at"] == "2026-12-18"
+    assert "Python and ML models" in (sg_offers[0]["description"] or "")
+    assert score_offer(sg_offers[0], settings.profile)[0] >= settings.instant_threshold
+
+    # Greenhouse
+    gh_payload = {"jobs": [
+        {"id": 42, "title": "VIE Machine Learning Engineer", "location": {"name": "Tokyo, Japan"},
+         "absolute_url": "https://job-boards.greenhouse.io/dataiku/jobs/42", "updated_at": "2026-12-15T10:00:00Z",
+         "content": "<p>Build <b>AI</b> systems.</p>", "departments": [{"name": "R&D"}]},
+        {"id": 43, "title": "Account Executive", "location": {"name": "Paris, France"},
+         "absolute_url": "https://job-boards.greenhouse.io/dataiku/jobs/43"},
+    ]}
+    gh_src = GreenhouseSource("Dataiku", {"board": "dataiku"})
+
+    async def run_gh():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=gh_payload))) as c:
+            return await gh_src.fetch(c)
+
+    gh_offers = asyncio.run(run_gh())
+    assert len(gh_offers) == 1 and gh_offers[0]["country"] == "Japan" and gh_offers[0]["city"] == "Tokyo"
+    assert score_offer(gh_offers[0], settings.profile)[0] >= settings.instant_threshold
+
+    # Workable
+    wk_payload = {"results": [
+        {"shortcode": "ABC123", "title": "VIE Robotics Software Engineer", "published": "2026-12-10T00:00:00Z",
+         "location": {"city": "Tokyo", "countryCode": "JP"}, "department": ["Robotics"]},
+        {"shortcode": "DEF456", "title": "Warehouse Technician", "location": {"city": "Lille", "country": "France"}},
+    ]}
+    wk_src = WorkableSource("Exotec", {"account": "exotec"})
+
+    async def run_wk():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=wk_payload))) as c:
+            return await wk_src.fetch(c)
+
+    wk_offers = asyncio.run(run_wk())
+    assert len(wk_offers) == 1 and wk_offers[0]["country"] == "JAPAN"
+    assert wk_offers[0]["url"] == "https://apply.workable.com/exotec/j/ABC123/"
+    assert score_offer(wk_offers[0], settings.profile)[0] >= settings.instant_threshold
+
+
+def test_iagora_no_retry_on_404_and_phenom_html_edge_cases():
+    from app.sources.iagora import IagoraSource
+    from app.sources.phenom import PhenomSource
+    from app.sources.html import HtmlSource
+
+    calls = 0
+
+    def handler_404(req: httpx.Request):
+        nonlocal calls
+        calls += 1
+        return httpx.Response(404, text="not found")
+
+    async def run_404():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler_404)) as c:
+            with pytest.raises(SourceError):
+                await IagoraSource("iAgora", {})._get(c, "https://www.iagora.com/work/en/offer/x/1")
+
+    asyncio.run(run_404())
+    assert calls == 1  # aucun retry sur 404
+
+    # Phenom ignore les entrées sans identifiant
+    psrc = PhenomSource("Thales", {"url": "https://careers.example.com/global/en"})
+    assert psrc.normalize({"title": "VIE Software Engineer"}) is None
+
+    # HtmlSource ne fait pas de collision quand deux offres partagent le même fallback href
+    page = '<ul><li class="job">VIE Data Engineer</li><li class="job">VIE Embedded Engineer</li></ul>'
+    hsrc = HtmlSource("CCI", {"url": "https://cci.example.com/jobs.html", "item_selector": "li.job", "country": "Singapore"})
+
+    async def run_html():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, text=page))) as c:
+            return await hsrc.fetch(c)
+
+    offers = asyncio.run(run_html())
+    assert len(offers) == 2 and len({o["uid"] for o in offers}) == 2
