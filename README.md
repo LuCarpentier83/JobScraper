@@ -15,7 +15,7 @@ Veille automatique, auto-hébergée et 100 % configurable d'offres **VIE / VIA**
 
 - **Assistant de configuration (`/setup`) & Réglages à chaud (`/reglages`)** : toute la configuration et les presets sont stockés en SQLite (`data/vie.db`). Les scrapers actifs, le scoring, les alertes Telegram et le planificateur se rechargent **immédiatement sans redémarrer Docker**.
 - **Tous les métiers** : 8 presets bilingues FR/EN intégrés (**Tech / Data / IA**, **Finance / Audit**, **Business / Sales**, **Marketing / Produit**, **Industrie / Ingénierie**, **Supply Chain / Achats**, **Conseil / Gestion de projet**, **RH / Juridique**), combinables, mode **tous métiers** (sans filtre) + mots-clés bonus / à éviter + plage de durée (6–24 mois).
-- **Monde entier** : 12 régions configurables par priorité (+30 / +20 / +10), villes prioritaires (+30), pays exclus (FR/EN) et mode **Monde entier**.
+- **Monde entier** : 11 régions mondiales configurables par priorité (+30 / +20 / +10), villes prioritaires (+30), pays exclus (FR/EN) et mode **Monde entier**.
 - **Sources intégrées & scrapers dynamiques** : 5 packs activables en un clic + ajout/suppression à chaud de n'importe quelle entreprise (`SmartRecruiters`, `Greenhouse`, `Workable`, `Workday`, `Phenom`, `HTML`).
 - **Scoring transparent (0–100)** : chaque offre affiche le détail exact de sa note (« Pourquoi 82/100 ? »), l'indemnité mensuelle (lue ou estimée par pays) et regroupe automatiquement les doublons publiés sur plusieurs sites.
 - **Alertes Telegram configurables dans l'UI** : alertes immédiates sur les meilleures offres, résumé quotidien à l'heure de ton choix, collage du token BotFather et **détection automatique du Chat ID en 1 clic**.

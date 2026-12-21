@@ -703,8 +703,12 @@ async def _save_settings(request: Request, *, is_setup: bool) -> RedirectRespons
     priority_cities = parse_csv_list(str(form.get("priority_cities", "")))
     excluded_countries = parse_csv_list(str(form.get("excluded_countries", "")))
     worldwide = bool(form.get("worldwide"))
-    duration_min = _to_int(form.get("duration_min"), 12, 6, 24)
-    duration_max = max(duration_min, _to_int(form.get("duration_max"), 24, 6, 24))
+    raw_dmin = str(form.get("duration_min", "")).strip()
+    raw_dmax = str(form.get("duration_max", "")).strip()
+    duration_min = _to_int(raw_dmin, 12, 1, 60) if raw_dmin else None
+    duration_max = _to_int(raw_dmax, 24, 1, 60) if raw_dmax else None
+    if duration_min is not None and duration_max is not None and duration_max < duration_min:
+        duration_max = duration_min
     alert_mode = str(form.get("alert_mode", "balanced"))
     source_packs = [str(x) for x in form.getlist("source_packs")]
     scan_interval = _to_int(form.get("scan_interval_minutes"), settings.scan_interval_minutes, 10, 720)

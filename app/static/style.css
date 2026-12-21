@@ -425,7 +425,7 @@ details.history[open] summary { margin-bottom: 12px; }
 .region-row select { min-height: 40px; padding-top: 6px; padding-bottom: 6px; font-size: 14.5px; }
 
 .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px 14px; margin: 12px 0; }
-.field { display: grid; gap: 5px; align-content: start; font-size: 14.5px; font-weight: 550; }
+.field { display: flex; flex-direction: column; justify-content: space-between; gap: 6px; font-size: 14.5px; font-weight: 550; }
 .field label { font-size: 14.5px; font-weight: 550; }
 .field-wide { grid-column: 1 / -1; }
 .inline-row { display: flex; gap: 8px; align-items: stretch; }

@@ -35,12 +35,12 @@
         <input type="text" name="avoid_keywords" value="{{ sel.avoid_keywords | join(', ') }}" placeholder="ex. phd, comptabilité, alternance">
       </label>
       <label class="field">
-        <span>Durée min. (mois)</span>
-        <input type="number" name="duration_min" min="6" max="24" value="{{ sel.duration_min }}">
+        <span>Durée min. (mois) <small class="muted">(optionnel)</small></span>
+        <input type="number" name="duration_min" min="1" max="60" value="{{ sel.duration_min if sel.duration_min is not none else '' }}" placeholder="ex. 12">
       </label>
       <label class="field">
-        <span>Durée max. (mois)</span>
-        <input type="number" name="duration_max" min="6" max="24" value="{{ sel.duration_max }}">
+        <span>Durée max. (mois) <small class="muted">(VIE légal : 24, vide = sans limite)</small></span>
+        <input type="number" name="duration_max" min="1" max="60" value="{{ sel.duration_max if sel.duration_max is not none else '' }}" placeholder="ex. 24">
       </label>
     </div>
   </section>

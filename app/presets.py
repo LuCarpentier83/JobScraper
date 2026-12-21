@@ -201,50 +201,6 @@ BUILTIN_DOMAINS: list[dict[str, Any]] = [
 
 BUILTIN_REGIONS: list[dict[str, Any]] = [
     {
-        "id": "singapore_bangkok",
-        "name": "Singapour / Bangkok",
-        "short": "Singapour · Bangkok",
-        "description": "Singapour et Bangkok",
-        "cities": ["Bangkok"],
-        "countries": ["Singapour", "Singapore"],
-    },
-    {
-        "id": "east_asia",
-        "name": "Japon / Corée / Taïwan / Hong Kong",
-        "short": "Japon · Corée · TW · HK",
-        "description": "Japon, Corée du Sud, Taïwan, Hong Kong",
-        "cities": ["Tokyo", "Osaka", "Seoul", "Séoul", "Taipei", "Hsinchu"],
-        "countries": ["Japon", "Japan", "Coree du Sud", "South Korea", "Korea", "Taiwan", "Hong Kong", "Hong-Kong"],
-    },
-    {
-        "id": "sea",
-        "name": "Asie du Sud-Est",
-        "short": "Asie du Sud-Est",
-        "description": "Thaïlande, Vietnam, Malaisie, Indonésie, Philippines, Cambodge, Laos…",
-        "cities": ["Kuala Lumpur", "Jakarta", "Manila", "Manille", "Ho Chi Minh", "Hanoi", "Phnom Penh"],
-        "countries": [
-            "Thailande", "Thailand", "Vietnam", "Viet Nam", "Malaisie", "Malaysia",
-            "Indonesie", "Indonesia", "Philippines", "Cambodge", "Cambodia", "Laos",
-            "Birmanie", "Myanmar", "Brunei", "Asia", "Asie", "APAC",
-        ],
-    },
-    {
-        "id": "oceania",
-        "name": "Australie / N.-Zélande",
-        "short": "Australie · NZ",
-        "description": "Australie et Nouvelle-Zélande",
-        "cities": ["Sydney", "Melbourne", "Brisbane", "Perth", "Adelaide", "Auckland", "Wellington"],
-        "countries": ["Australie", "Australia", "Nouvelle-Zelande", "New Zealand"],
-    },
-    {
-        "id": "china_india",
-        "name": "Chine / Inde",
-        "short": "Chine · Inde",
-        "description": "Chine continentale et Inde",
-        "cities": ["Shanghai", "Beijing", "Pékin", "Shenzhen", "Guangzhou", "Bangalore", "Bengaluru", "Mumbai", "New Delhi", "Pune"],
-        "countries": ["Chine", "China", "Inde", "India"],
-    },
-    {
         "id": "west_europe",
         "name": "Europe de l'Ouest",
         "short": "Europe Ouest",
@@ -292,6 +248,43 @@ BUILTIN_REGIONS: list[dict[str, Any]] = [
         "cities": ["Mexico", "Sao Paulo", "Rio de Janeiro", "Santiago", "Bogota", "Buenos Aires", "Lima"],
         "countries": ["Mexique", "Mexico", "Bresil", "Brazil", "Chili", "Chile", "Colombie", "Colombia",
                       "Argentine", "Argentina", "Perou", "Peru", "Costa Rica"],
+    },
+    {
+        "id": "east_asia",
+        "name": "Asie de l'Est",
+        "short": "Asie de l'Est",
+        "description": "Japon, Corée du Sud, Taïwan, Hong Kong",
+        "cities": ["Tokyo", "Osaka", "Seoul", "Séoul", "Taipei", "Hsinchu"],
+        "countries": ["Japon", "Japan", "Coree du Sud", "South Korea", "Korea", "Taiwan", "Hong Kong", "Hong-Kong"],
+    },
+    {
+        "id": "sea",
+        "name": "Asie du Sud-Est",
+        "short": "Asie du Sud-Est",
+        "description": "Singapour, Thaïlande, Vietnam, Malaisie, Indonésie, Philippines, Cambodge, Laos…",
+        "cities": ["Singapore", "Singapour", "Bangkok", "Kuala Lumpur", "Jakarta", "Manila", "Manille",
+                   "Ho Chi Minh", "Hanoi", "Phnom Penh"],
+        "countries": [
+            "Singapour", "Singapore", "Thailande", "Thailand", "Vietnam", "Viet Nam", "Malaisie", "Malaysia",
+            "Indonesie", "Indonesia", "Philippines", "Cambodge", "Cambodia", "Laos",
+            "Birmanie", "Myanmar", "Brunei", "Asia", "Asie", "APAC",
+        ],
+    },
+    {
+        "id": "china_india",
+        "name": "Chine & Inde",
+        "short": "Chine · Inde",
+        "description": "Chine continentale et Inde",
+        "cities": ["Shanghai", "Beijing", "Pékin", "Shenzhen", "Guangzhou", "Bangalore", "Bengaluru", "Mumbai", "New Delhi", "Pune"],
+        "countries": ["Chine", "China", "Inde", "India"],
+    },
+    {
+        "id": "oceania",
+        "name": "Océanie",
+        "short": "Australie · NZ",
+        "description": "Australie et Nouvelle-Zélande",
+        "cities": ["Sydney", "Melbourne", "Brisbane", "Perth", "Adelaide", "Auckland", "Wellington"],
+        "countries": ["Australie", "Australia", "Nouvelle-Zelande", "New Zealand"],
     },
     {
         "id": "middle_east",
@@ -422,7 +415,7 @@ def seed_presets(db: Any) -> None:
     for idx, p in enumerate(BUILTIN_SOURCE_PACKS):
         rows.append((p["id"], "source_pack", p["name"], p["description"],
                      {"default_enabled": p["default_enabled"], "sources": p["sources"]}, idx, True))
-    db.upsert_presets(rows)
+    db.upsert_presets(rows, prune_builtin=True)
 
 
 def _conflicts_with_positive(avoid_kw: str, positive_folded: set[str]) -> bool:
@@ -444,8 +437,8 @@ def build_config(
     priority_cities: list[str] | None = None,
     excluded_countries: list[str] | None = None,
     worldwide: bool = False,
-    duration_min: int = 12,
-    duration_max: int = 24,
+    duration_min: int | None = 12,
+    duration_max: int | None = 24,
     alert_mode: str = "balanced",
     source_packs: list[str] | None = None,
     custom_sources: list[dict[str, Any]] | None = None,
@@ -555,9 +548,13 @@ def build_config(
         "elsewhere_digest_min_score": mode["digest_min_score"] if effective_worldwide else None,
     }
 
-    # 5. Horaire validé strictement
+    # 5. Horaire & durée (durée max optionnelle : None = pas de plafond)
     dt = parse_digest_time(digest_time) or (8, 0)
     digest_str = f"{dt[0]:02d}:{dt[1]:02d}"
+    dmin = max(1, int(duration_min)) if duration_min is not None else None
+    dmax = max(1, int(duration_max)) if duration_max is not None else None
+    if dmin is not None and dmax is not None and dmax < dmin:
+        dmax = dmin
 
     # 6. Mémorise la sélection UI pour pré-remplir /reglages proprement
     ui_selection = {
@@ -568,8 +565,8 @@ def build_config(
         "priority_cities": list(priority_cities or []),
         "excluded_countries": list(excluded_countries or []),
         "worldwide": effective_worldwide,
-        "duration_min": max(6, int(duration_min)),
-        "duration_max": max(6, int(duration_max)),
+        "duration_min": dmin,
+        "duration_max": dmax,
         "alert_mode": alert_mode if alert_mode in ALERT_MODES else "balanced",
         "source_packs": list(selected_packs),
         "custom_sources": list(custom_sources or []),
@@ -588,8 +585,8 @@ def build_config(
             "countries_excluded": list(excluded_countries or []),
             "cities_excluded": list(preserve_cities_excluded or []),
             "companies": dict(preserve_companies or {}),
-            "duration_min": max(6, int(duration_min)),
-            "duration_max": max(6, int(duration_max)),
+            "duration_min": dmin,
+            "duration_max": dmax,
         },
         "sources": sources,
         "ui_selection": ui_selection,
@@ -615,6 +612,13 @@ def fresh_ui_selection(db: Any) -> dict[str, Any]:
     }
 
 
+_LEGACY_REGION_LABELS = {
+    "Japon / Corée / Taïwan / Hong Kong": "east_asia",
+    "Australie / N.-Zélande": "oceania",
+    "Chine / Inde": "china_india",
+}
+
+
 def default_ui_selection(raw: dict[str, Any]) -> dict[str, Any]:
     """Renvoie la sélection UI (ou une déduction raisonnable si la config vient d'un config.yaml manuel)."""
     if isinstance(raw.get("ui_selection"), dict):
@@ -638,12 +642,25 @@ def default_ui_selection(raw: dict[str, Any]) -> dict[str, Any]:
     default_zone = next((z for z in dests if z.get("default")), None)
     worldwide = not bool(default_zone and default_zone.get("exclude"))
     region_levels: dict[str, str] = {}
-    dest_by_label = {z.get("label"): z for z in dests if not z.get("default")}
-    for r in BUILTIN_REGIONS:
-        z = dest_by_label.get(r["name"])
-        if z:
-            pts = int(z.get("points", 20))
-            region_levels[r["id"]] = "priority" if pts >= 28 else ("wanted" if pts >= 15 else "ok")
+    priority_cities: list[str] = []
+    region_by_name = {r["name"]: r["id"] for r in BUILTIN_REGIONS}
+    for z in dests:
+        if z.get("default"):
+            continue
+        lbl = z.get("label") or ""
+        pts = int(z.get("points", 20))
+        lvl = "priority" if pts >= 28 else ("wanted" if pts >= 15 else "ok")
+        rid = region_by_name.get(lbl) or _LEGACY_REGION_LABELS.get(lbl)
+        if rid:
+            region_levels[rid] = lvl
+        elif lbl == "Singapour / Bangkok":
+            for city in ("Singapour", "Bangkok"):
+                if city not in priority_cities:
+                    priority_cities.append(city)
+        elif z.get("cities") and not z.get("countries"):
+            for city in z["cities"]:
+                if city not in priority_cities:
+                    priority_cities.append(city)
     prof_kws = {_fold(k) for k in (prof.get("domain_keywords") or []) if isinstance(k, str)}
     domains = []
     for d in BUILTIN_DOMAINS:
@@ -656,11 +673,11 @@ def default_ui_selection(raw: dict[str, Any]) -> dict[str, Any]:
         "region_levels": region_levels,
         "extra_keywords": [],
         "avoid_keywords": [],
-        "priority_cities": [],
+        "priority_cities": priority_cities,
         "excluded_countries": list(prof.get("countries_excluded") or []),
         "worldwide": worldwide,
-        "duration_min": int(prof.get("duration_min", 12)),
-        "duration_max": int(prof.get("duration_max", 24)),
+        "duration_min": prof.get("duration_min", 12),
+        "duration_max": prof.get("duration_max", 24),
         "alert_mode": mode,
         "source_packs": packs or default_packs,
         "custom_sources": custom_sources,

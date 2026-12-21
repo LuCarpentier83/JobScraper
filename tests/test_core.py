@@ -761,12 +761,26 @@ def test_worldwide_geography_and_presets(tmp_path):
         assert country_key(code) in COUNTRY_NAMES, f"{code} manque dans COUNTRY_NAMES"
 
     db = DB(tmp_path / "presets.db")
+    # Un ancien preset intégré supprimé (ex. singapore_bangkok) doit être purgé au seed
+    db.upsert_preset("singapore_bangkok", "region", "Singapour / Bangkok", "old", {}, sort_order=0, builtin=True)
     seed_presets(db)
     seed_presets(db)  # idempotent
     assert len(db.list_presets("domain")) >= 8
-    assert len(db.list_presets("region")) >= 12
-    assert any(r["id"] == "china_india" for r in db.list_presets("region"))
+    regions = db.list_presets("region")
+    assert len(regions) == 11
+    assert any(r["id"] == "china_india" for r in regions)
+    assert not any(r["id"] == "singapore_bangkok" for r in regions)
     assert len(db.list_presets("source_pack")) >= 5
+
+    # Singapour et Bangkok sont inclus dans Asie du Sud-Est de façon générique + durée > 24 mois ou sans limite
+    sea_cfg = build_config(db, domains=["tech_data_ia"], region_levels={"sea": "priority"},
+                           duration_min=12, duration_max=36)
+    assert sea_cfg["profile"]["duration_max"] == 36
+    assert zone_label(bf(bf_card(20, "VIE DATA ENGINEER", country="SINGAPORE", city="Singapore")), sea_cfg["profile"]) == "Asie du Sud-Est"
+    assert zone_label(bf(bf_card(21, "VIE DATA ENGINEER", country="THAILAND", city="Bangkok")), sea_cfg["profile"]) == "Asie du Sud-Est"
+    unlim_cfg = build_config(db, domains=["tech_data_ia"], region_levels={"sea": "priority"},
+                             duration_min=6, duration_max=None)
+    assert unlim_cfg["profile"]["duration_max"] is None
 
     # Profil Finance / Audit en Europe de l'Ouest & Amérique du Nord
     fin_cfg = build_config(

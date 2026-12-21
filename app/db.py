@@ -500,7 +500,8 @@ class DB:
                 (key, json.dumps(value, ensure_ascii=False), now_iso()),
             )
 
-    def upsert_presets(self, rows: list[tuple[str, str, str, str, dict[str, Any], int, bool]]) -> None:
+    def upsert_presets(self, rows: list[tuple[str, str, str, str, dict[str, Any], int, bool]],
+                       *, prune_builtin: bool = False) -> None:
         if not rows:
             return
         with self.conn() as c:
@@ -513,6 +514,11 @@ class DB:
                 [(pid, kind, name, desc, json.dumps(data, ensure_ascii=False), sort_order, int(builtin))
                  for pid, kind, name, desc, data, sort_order, builtin in rows],
             )
+            if prune_builtin:
+                keep = [r[0] for r in rows if r[6]]
+                if keep:
+                    qs = ", ".join("?" for _ in keep)
+                    c.execute(f"DELETE FROM presets WHERE builtin=1 AND id NOT IN ({qs})", keep)
 
     def upsert_preset(self, pid: str, kind: str, name: str, description: str, data: dict[str, Any],
                       *, sort_order: int = 0, builtin: bool = True) -> None:

@@ -181,6 +181,7 @@ def test_setup_wizard_and_settings_hot_reload(settings, monkeypatch):
 
         setup = c.get("/setup")
         assert setup.status_code == 200 and "Bienvenue sur VIE Watch" in setup.text
+        assert "Singapour / Bangkok" not in setup.text
         assert 'value="tech_data_ia" checked' not in setup.text
         assert 'value="cci_apac" checked' not in setup.text
         assert 'value="Chine' not in setup.text
@@ -191,7 +192,7 @@ def test_setup_wizard_and_settings_hot_reload(settings, monkeypatch):
         c.post("/setup", data={"csrf": tok, "digest_time": "99:99"}, follow_redirects=False)
         assert m.needs_setup() is True
 
-        # Soumission de /setup : Finance en Europe + monde entier + sans Telegram (ne doit pas bloquer .env ensuite)
+        # Soumission de /setup : Finance en Europe + monde entier + durée 36 mois + sans Telegram
         r_post = c.post("/setup", data={
             "csrf": tok,
             "domains": ["finance_audit"],
@@ -200,7 +201,7 @@ def test_setup_wizard_and_settings_hot_reload(settings, monkeypatch):
             "source_packs": ["core", "banque_finance"],
             "alert_mode": "balanced",
             "duration_min": "12",
-            "duration_max": "24",
+            "duration_max": "36",
             "scan_interval_minutes": "45",
             "digest_time": "09:15",
             "telegram_token": "",
@@ -208,6 +209,7 @@ def test_setup_wizard_and_settings_hot_reload(settings, monkeypatch):
             "public_url": "",
         }, follow_redirects=False)
         assert r_post.status_code == 303 and r_post.headers["location"] == "/"
+        assert m.settings.profile["duration_max"] == 36
         assert m.db.get_setting("telegram") is None  # pas d'écrasement silencieux d'un futur .env
 
         # En mode monde entier : une offre à Tokyo apparaît bien sur / avec la puce « Monde entier »
