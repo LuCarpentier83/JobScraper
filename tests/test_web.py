@@ -180,7 +180,7 @@ def test_setup_wizard_and_settings_hot_reload(settings, monkeypatch):
         assert r.status_code == 303 and r.headers["location"] == "/setup"
 
         setup = c.get("/setup")
-        assert setup.status_code == 200 and "Bienvenue sur VIE Watch" in setup.text
+        assert setup.status_code == 200 and "Bienvenue sur VIE Scraper" in setup.text
         assert "Singapour / Bangkok" not in setup.text
         assert 'class="domain-card' in setup.text and 'name="sub_domains"' in setup.text
         assert 'value="tech_ia_data"' in setup.text and 'value="tech_ia_data" checked' not in setup.text

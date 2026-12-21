@@ -124,7 +124,7 @@ async def lifespan(app: FastAPI):
         scheduler.shutdown(wait=False)
 
 
-app = FastAPI(title="VIE Watch", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="VIE Scraper", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(SessionMiddleware, secret_key=SECRET, session_cookie="viewatch",
                    max_age=60 * 60 * 24 * 30, same_site="lax", https_only=settings.cookie_secure)
 
@@ -604,7 +604,7 @@ async def scan_now(request: Request, csrf: str = Form(""), next: str = Form("/so
 async def test_telegram(request: Request, csrf: str = Form(""), next: str = Form("/sources")):
     check_csrf(request, csrf)
     dest = safe_next(next, "/sources")
-    ok = await runner.tg.send("✅ <b>VIE Watch</b> : les alertes Telegram fonctionnent.")
+    ok = await runner.tg.send("✅ <b>VIE Scraper</b> : les alertes Telegram fonctionnent.")
     if ok:
         flash(request, "ok", "Message de test envoyé sur Telegram.")
     else:

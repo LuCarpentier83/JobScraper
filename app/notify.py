@@ -93,7 +93,7 @@ def format_offer(o: Any, app_url: str = "", long: bool = True) -> str:
     app_link = safe_url(app_url)
     if app_link:
         # l'identifiant contient une espace (« Business France:248720 ») : encodé pour l'adresse
-        links.append(f'<a href="{_attr(app_link)}/offre/{quote(o["uid"], safe="")}">Dans VIE Watch</a>')
+        links.append(f'<a href="{_attr(app_link)}/offre/{quote(o["uid"], safe="")}">Dans VIE Scraper</a>')
     if links:
         lines.append("  ".join(links))
     return "\n".join(lines)

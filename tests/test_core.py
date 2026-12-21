@@ -257,7 +257,7 @@ def test_full_pipeline(settings, monkeypatch):
     # 1er scan : 151 offres, message de bienvenue unique, pas de spam
     res = asyncio.run(runner.scan_all())
     assert res[0]["ok"] and res[0]["fetched"] == 151 and res[0]["new"] == 151
-    assert len(sent) == 1 and "VIE Watch est en route" in sent[0]
+    assert len(sent) == 1 and "VIE Scraper est en route" in sent[0]
 
     # 2e scan : une super offre apparaît, une offre disparaît
     catalog["cards"] = catalog["cards"][1:] + [

@@ -213,7 +213,7 @@ class Runner:
         top, _ = self.db.search(min_score=self.s.instant_threshold, zone="targets" if self.s.alert_zones_only else "", limit=5)
         n = sum(r.get("fetched", 0) for r in results)
         self.db.mark_all_seen()
-        header = (f"👋 <b>VIE Watch est en route</b>\n{n} offres indexées. "
+        header = (f"👋 <b>VIE Scraper est en route</b>\n{n} offres indexées. "
                   f"Je t'écrirai dès qu'une nouvelle offre dépasse {self.s.instant_threshold}/100, "
                   f"et chaque jour à {self.s.digest_time[0]:02d}h{self.s.digest_time[1]:02d} pour le résumé.")
         if top:

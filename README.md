@@ -1,6 +1,6 @@
-# JobScraper — VIE Watch
+# VIE Scraper
 
-[![Tests](https://github.com/LuCarpentier83/JobScraper/actions/workflows/ci.yml/badge.svg)](https://github.com/LuCarpentier83/JobScraper/actions/workflows/ci.yml)
+[![Tests](https://github.com/LuCarpentier83/VIE-Scraper/actions/workflows/ci.yml/badge.svg)](https://github.com/LuCarpentier83/VIE-Scraper/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-14532d.svg)](LICENSE)
 ![Python 3.12](https://img.shields.io/badge/Python-3.12-3776ab.svg)
 ![Docker](https://img.shields.io/badge/Docker-Compose-2496ed.svg)
@@ -30,8 +30,8 @@ Veille automatique, auto-hébergée et 100 % configurable d'offres **VIE / VIA**
 Prérequis : **Docker Desktop** (Windows / macOS), **OrbStack** (macOS) ou **Docker Engine** avec Docker Compose ≥ v2.24 (Linux).
 
 ```bash
-git clone https://github.com/LuCarpentier83/JobScraper.git
-cd JobScraper
+git clone https://github.com/LuCarpentier83/VIE-Scraper.git
+cd VIE-Scraper
 docker compose up -d --build
 ```
 

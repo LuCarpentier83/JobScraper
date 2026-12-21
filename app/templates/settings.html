@@ -1,9 +1,9 @@
 {% extends "base.html" %}
-{% block title %}{{ 'Configuration · VIE Watch' if is_setup else 'Réglages · VIE Watch' }}{% endblock %}
+{% block title %}{{ 'Configuration · VIE Scraper' if is_setup else 'Réglages · VIE Scraper' }}{% endblock %}
 {% block content %}
 {% if is_setup %}
 <section class="setup-hero">
-  <h1>Bienvenue sur VIE Watch</h1>
+  <h1>Bienvenue sur VIE Scraper</h1>
   <p>Choisis ton métier, tes destinations et tes sources en une minute. Tout est enregistré dans la base locale et modifiable à tout moment depuis <b>Réglages</b>, sans redémarrer Docker.</p>
 </section>
 {% endif %}

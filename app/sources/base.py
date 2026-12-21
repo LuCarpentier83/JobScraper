@@ -11,7 +11,7 @@ import httpx
 
 USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
-    "Chrome/131.0 Safari/537.36 VIE-Watch/1.0 (usage personnel)"
+    "Chrome/131.0 Safari/537.36 VIE-Scraper/1.0 (usage personnel)"
 )
 
 # « VIE » en majuscules (pas « vie » = la vie), V.I.E, ou la formule longue.
