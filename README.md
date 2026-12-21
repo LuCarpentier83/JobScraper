@@ -5,7 +5,9 @@
 ![Python 3.12](https://img.shields.io/badge/Python-3.12-3776ab.svg)
 ![Docker](https://img.shields.io/badge/Docker-Compose-2496ed.svg)
 
-Veille automatique, auto-hébergée et 100 % configurable d'offres **VIE / VIA** (Volontariat International en Entreprise / Administration) pour **tous les métiers** et **toutes les régions du monde**.
+Scraper et outil de veille **dédié exclusivement aux offres V.I.E / V.I.A** (**Volontariat International en Entreprise / Administration**, le dispositif français de mission à l'étranger géré par Business France pour les 18–28 ans de l'EEE).
+
+Auto-hébergé, 100 % configurable, pour **tous les métiers** et **toutes les régions du monde** : il ne remonte que des missions **VIE / VIA** (les CDI, CDD et stages classiques publiés sur les sites carrières des entreprises sont filtrés automatiquement).
 
 1 installation = 1 personne : tu lances un seul conteneur Docker (aucun `.env` obligatoire), tu configures ton profil en une minute dans ton navigateur, et l'application scanne en continu les portails VIE et sites carrières, déduplique les annonces, les note sur 100 et t'alerte sur Telegram.
 
@@ -14,14 +16,14 @@ Veille automatique, auto-hébergée et 100 % configurable d'offres **VIE / VIA**
 ## Fonctionnalités
 
 - **Assistant de configuration (`/setup`) & Réglages à chaud (`/reglages`)** : toute la configuration et les presets sont stockés en SQLite (`data/vie.db`). Les scrapers actifs, le scoring, les alertes Telegram et le planificateur se rechargent **immédiatement sans redémarrer Docker**.
-- **Tous les métiers** : 8 presets bilingues FR/EN intégrés (**Tech / Data / IA**, **Finance / Audit**, **Business / Sales**, **Marketing / Produit**, **Industrie / Ingénierie**, **Supply Chain / Achats**, **Conseil / Gestion de projet**, **RH / Juridique**), combinables, mode **tous métiers** (sans filtre) + mots-clés bonus / à éviter + plage de durée (6–24 mois).
+- **Tous les métiers (catégories + sous-catégories)** : 8 grands domaines dépliables en 34 sous-catégories bilingues FR/EN (**Tech / Data / IA**, **Finance / Audit**, **Business / Sales**, **Marketing / Produit**, **Industrie / Ingénierie**, **Supply Chain / Achats**, **Conseil / Gestion de projet**, **RH / Juridique**), mode **tous métiers** (sans filtre) + mots-clés bonus / à éviter + durée min/max libre (ou sans plafond).
 - **Monde entier** : 11 régions mondiales configurables par priorité (+30 / +20 / +10), villes prioritaires (+30), pays exclus (FR/EN) et mode **Monde entier**.
-- **Sources intégrées & scrapers dynamiques** : 7 packs activables en un clic + ajout/suppression à chaud de n'importe quelle entreprise (`SmartRecruiters`, `Greenhouse`, `Workable`, `Workday`, `Phenom`, `HTML`).
-- **Scoring transparent (0–100)** : chaque offre affiche le détail exact de sa note (« Pourquoi 82/100 ? »), l'indemnité mensuelle (lue ou estimée par pays) et regroupe automatiquement les doublons publiés sur plusieurs sites.
+- **Sources VIE intégrées & scrapers dynamiques** : 7 packs activables en un clic (portails VIE officiels + grands groupes qui recrutent en VIE) + ajout/suppression à chaud de n'importe quelle entreprise (`SmartRecruiters`, `Greenhouse`, `Workable`, `Workday`, `Phenom`, `HTML`).
+- **Scoring transparent (0–100)** : chaque offre VIE affiche le détail exact de sa note (« Pourquoi 82/100 ? »), l'indemnité mensuelle VIE (lue ou estimée selon le barème pays) et regroupe automatiquement les doublons publiés sur plusieurs sites.
 - **Alertes Telegram configurables dans l'UI** : alertes immédiates sur les meilleures offres, résumé quotidien à l'heure de ton choix, collage du token BotFather et **détection automatique du Chat ID en 1 clic**.
 - **Suivi de candidatures** : favoris, candidatures datées, masquage avec annulation, notes personnelles, interface légère et responsive (clair/sombre, sans framework JS).
 
-> Au premier lancement, les offres déjà en ligne sont indexées sans spammer : tu reçois un unique message de bienvenue avec le top actuel. Seules les nouvelles offres déclenchent ensuite des alertes.
+> Au premier lancement, les offres VIE déjà en ligne sont indexées sans spammer : tu reçois un unique message de bienvenue avec le top actuel. Seules les nouvelles offres déclenchent ensuite des alertes.
 
 ---
 
