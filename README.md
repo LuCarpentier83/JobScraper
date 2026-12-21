@@ -1,4 +1,9 @@
-# VIE Watch
+# VIE Watch (JobScraper)
+
+[![Tests](https://github.com/LuCarpentier83/JobScraper/actions/workflows/ci.yml/badge.svg)](https://github.com/LuCarpentier83/JobScraper/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-14532d.svg)](LICENSE)
+![Python 3.12](https://img.shields.io/badge/Python-3.12-3776ab.svg)
+![Docker](https://img.shields.io/badge/Docker-Compose-2496ed.svg)
 
 Ta veille **VIE** personnelle et configurable (1 installation = 1 personne), pour **n'importe quel métier** (Tech/Data/IA, Finance/Audit, Business/Sales, Marketing/Produit, Industrie/Ingénierie, Supply Chain, Conseil, RH/Juridique…) et **n'importe quelle région du monde**.
 
@@ -146,4 +151,12 @@ python -m pytest tests          # scoring, sources simulées, alertes Telegram, 
 DISABLE_SCHEDULER=1 uvicorn app.main:app --reload
 ```
 
-Stack : FastAPI · SQLite · APScheduler · httpx · Jinja2, sans framework front.
+Stack : FastAPI · SQLite · APScheduler · httpx · Jinja2, sans framework front. Voir [CONTRIBUTING.md](CONTRIBUTING.md) pour contribuer et [SECURITY.md](SECURITY.md) pour les bonnes pratiques de sécurité.
+
+---
+
+## Notice d'usage & Licence
+
+- Projet open source **non affilié** à Business France, iAgora ni aux entreprises ou chambres de commerce citées.
+- Conçu pour un usage personnel raisonnable : respecte `robots.txt`, limite la fréquence des requêtes et ne contourne aucun dispositif anti-robot.
+- Distribué sous **licence MIT** — voir [LICENSE](LICENSE). Toutes les dépendances Python (`FastAPI`, `Uvicorn`, `Jinja2`, `httpx`, `APScheduler`, `PyYAML`, `BeautifulSoup4`, `Playwright`) sont sous licences open source permissives (MIT / BSD-3-Clause / Apache-2.0).
