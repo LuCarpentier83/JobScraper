@@ -227,4 +227,33 @@
     kindSel.addEventListener('change', syncKind);
     syncKind();
   }
+
+  // Réglages / Setup : compteur en direct et bouton « Tout cocher / Tout décocher » par catégorie métier
+  document.querySelectorAll('[data-domain-card]').forEach(card => {
+    const boxes = [...card.querySelectorAll('input[name="sub_domains"]')];
+    const badge = card.querySelector('[data-domain-badge]');
+    const toggle = card.querySelector('[data-domain-toggle]');
+    const sync = () => {
+      const checked = boxes.filter(b => b.checked).length;
+      card.classList.toggle('has-sel', checked > 0);
+      if (badge) {
+        badge.hidden = checked === 0;
+        badge.textContent = checked === boxes.length ? 'Tout' : `${checked}/${boxes.length}`;
+      }
+      if (toggle) {
+        toggle.textContent = checked === boxes.length ? 'Tout décocher' : 'Tout cocher';
+      }
+    };
+    card.addEventListener('change', (e) => {
+      if (e.target.matches('input[name="sub_domains"]')) sync();
+    });
+    if (toggle) {
+      toggle.addEventListener('click', () => {
+        const allChecked = boxes.every(b => b.checked);
+        boxes.forEach(b => { b.checked = !allChecked; });
+        sync();
+      });
+    }
+    sync();
+  });
 })();

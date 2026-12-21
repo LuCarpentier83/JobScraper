@@ -692,6 +692,7 @@ async def _save_settings(request: Request, *, is_setup: bool) -> RedirectRespons
         return RedirectResponse(back, status_code=303)
 
     domains = [str(x) for x in form.getlist("domains")]
+    sub_domains = [str(x) for x in form.getlist("sub_domains")]
     regions = db.list_presets("region")
     region_levels = {
         r["id"]: str(form.get(f"region_{r['id']}", ""))
@@ -726,6 +727,7 @@ async def _save_settings(request: Request, *, is_setup: bool) -> RedirectRespons
     cfg = build_config(
         db,
         domains=domains,
+        sub_domains=sub_domains,
         region_levels=region_levels,
         extra_keywords=extra_keywords,
         avoid_keywords=avoid_keywords,

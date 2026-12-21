@@ -838,6 +838,33 @@ def test_worldwide_geography_and_presets(tmp_path):
     assert "comptab" not in combo2["profile"]["keywords"]
     assert "développeur" not in combo2["profile"]["keywords"]
 
+    # Sous-catégories métier : chaque domaine intégré possède ses sous-catégories et le ciblage fin fonctionne
+    from app.presets import default_ui_selection
+    doms = db.list_presets("domain")
+    assert all(len(d["data"].get("subcategories") or []) >= 3 for d in doms)
+
+    sub_cfg = build_config(
+        db,
+        domains=[],
+        sub_domains=["tech_ia_data"],
+        region_levels={"west_europe": "priority"},
+    )
+    assert sub_cfg["ui_selection"]["domains"] == ["tech_data_ia"]
+    assert sub_cfg["ui_selection"]["sub_domains"] == ["tech_ia_data"]
+    ml_offer = bf(bf_card(30, "VIE DATA SCIENTIST MACHINE LEARNING", country="UK", city="London"))
+    cyber_offer = bf(bf_card(31, "VIE CYBERSECURITY SOC ENGINEER", country="UK", city="London"))
+    emb_offer = bf(bf_card(32, "VIE EMBEDDED FIRMWARE ENGINEER", country="UK", city="London"))
+    assert score_offer(ml_offer, sub_cfg["profile"])[0] >= 70
+    assert score_offer(cyber_offer, sub_cfg["profile"])[0] < 50
+    assert score_offer(emb_offer, sub_cfg["profile"])[0] < 50
+
+    # Migration douce d'une ancienne ui_selection (domaines sans clé sub_domains)
+    legacy_sel = default_ui_selection({"ui_selection": {"domains": ["finance_audit"], "region_levels": {}}})
+    assert set(legacy_sel["sub_domains"]) == {
+        "fin_corp_ma", "fin_controlling", "fin_audit_compta", "fin_markets_quant", "fin_risk_treasury",
+    }
+
+
 
 def test_detect_chat_ids_and_hot_reload(tmp_path):
     from app.config import load_settings, parse_digest_time, validate_config

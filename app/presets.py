@@ -32,25 +32,74 @@ BUILTIN_DOMAINS: list[dict[str, Any]] = [
     {
         "id": "tech_data_ia",
         "name": "Tech, Logiciel, IA, Data & Embarqué",
-        "description": "Développement logiciel, embarqué, firmware, robotique, data science/engineering, IA, cloud, cybersécurité",
-        "domain_keywords": [
-            "software", "logiciel", "développeur", "developer", "full stack", "fullstack",
-            "backend", "back-end", "frontend", "front-end", "embedded", "embarqué", "firmware",
-            "machine learning", "deep learning", "computer vision", "data scientist",
-            "data science", "data engineer", "data engineering", "data analyst", "MLOps",
-            "robotics", "robotique", "AI", "IA", "artificial intelligence", "intelligence artificielle",
-            "systems engineer", "ingénieur système", "python", "automation", "automatisme",
-            "cloud", "devops", "cybersecurity", "cybersécurité",
+        "description": "Logiciel & web, IA / Data, embarqué & robotique, cloud / DevOps, cybersécurité",
+        "subcategories": [
+            {
+                "id": "tech_software",
+                "name": "Développement logiciel & Web",
+                "domain_keywords": [
+                    "software", "logiciel", "développeur", "developer", "full stack", "fullstack",
+                    "backend", "back-end", "frontend", "front-end", "mobile", "web developer", "python",
+                ],
+                "keywords": {
+                    "software": 10, "logiciel": 10, "développeur": 10, "developer": 10,
+                    "full stack": 8, "backend": 8, "frontend": 8, "C++": 8, "Rust": 8,
+                    "python": 6, "TypeScript": 6, "Java": 6, "linux": 5, "R&D": 5,
+                },
+            },
+            {
+                "id": "tech_ia_data",
+                "name": "IA, Machine Learning & Data",
+                "domain_keywords": [
+                    "machine learning", "deep learning", "computer vision", "data scientist",
+                    "data science", "data engineer", "data engineering", "data analyst", "MLOps",
+                    "AI", "IA", "artificial intelligence", "intelligence artificielle", "LLM", "NLP",
+                ],
+                "keywords": {
+                    "machine learning": 10, "deep learning": 10, "computer vision": 10,
+                    "intelligence artificielle": 10, "artificial intelligence": 10, "IA": 10,
+                    "AI": 10, "LLM": 10, "data scientist": 10, "data engineer": 10,
+                    "data analyst": 10, "MLOps": 10, "python": 6, "R&D": 5,
+                },
+            },
+            {
+                "id": "tech_embedded",
+                "name": "Embarqué, Firmware & Robotique",
+                "domain_keywords": [
+                    "embedded", "embarqué", "firmware", "robotics", "robotique",
+                    "automation", "automatisme", "ROS", "RTOS",
+                ],
+                "keywords": {
+                    "embedded": 10, "embarqué": 10, "firmware": 10, "robot": 10,
+                    "automation": 8, "automatisme": 8, "C++": 8, "Rust": 8,
+                    "linux": 6, "ROS": 8, "R&D": 5,
+                },
+            },
+            {
+                "id": "tech_cloud_devops",
+                "name": "Cloud, DevOps & Systèmes",
+                "domain_keywords": [
+                    "cloud", "devops", "SRE", "systems engineer", "ingénieur système",
+                    "infrastructure", "platform engineer", "kubernetes", "architecte cloud",
+                ],
+                "keywords": {
+                    "cloud": 10, "devops": 10, "kubernetes": 8, "docker": 6, "terraform": 6,
+                    "AWS": 6, "GCP": 6, "Azure": 6, "linux": 6, "SRE": 8,
+                },
+            },
+            {
+                "id": "tech_cyber",
+                "name": "Cybersécurité",
+                "domain_keywords": [
+                    "cybersecurity", "cybersécurité", "cyber", "security engineer",
+                    "ingénieur sécurité", "SOC", "pentest", "infosec", "IAM",
+                ],
+                "keywords": {
+                    "cybersecurity": 10, "cybersécurité": 10, "cyber": 10, "SOC": 8,
+                    "pentest": 8, "IAM": 8, "ISO 27001": 6, "SIEM": 6,
+                },
+            },
         ],
-        "keywords": {
-            "embedded": 10, "embarqué": 10, "firmware": 10, "machine learning": 10,
-            "deep learning": 10, "computer vision": 10, "intelligence artificielle": 10,
-            "artificial intelligence": 10, "IA": 10, "AI": 10, "LLM": 10,
-            "software": 10, "logiciel": 10, "développeur": 10, "developer": 10,
-            "data scientist": 10, "data engineer": 10, "data analyst": 10, "robot": 10,
-            "C++": 8, "Rust": 8, "python": 6, "linux": 6, "R&D": 5, "automation": 8,
-            "automatisme": 8, "cloud": 6, "devops": 6, "digital": 5,
-        },
         "avoid_keywords": {
             "commercial": -15, "sales": -15, "marketing": -15, "comptab": -25,
             "recrutement": -25, "helpdesk": -15, "ERP": -15, "SAP": -15,
@@ -60,21 +109,71 @@ BUILTIN_DOMAINS: list[dict[str, Any]] = [
     {
         "id": "finance_audit",
         "name": "Finance, Audit, Contrôle de gestion & Marchés",
-        "description": "Finance d'entreprise, M&A, audit, contrôle de gestion, marchés financiers, risques, trésorerie, quant",
-        "domain_keywords": [
-            "finance", "financial", "financier", "contrôleur de gestion", "controleur de gestion",
-            "controlling", "controller", "audit", "auditeur", "M&A", "corporate finance",
-            "analyste financier", "financial analyst", "risk", "risques", "treasury", "trésorerie",
-            "trading", "trader", "quant", "quantitative", "credit analyst", "investment",
-            "asset management", "comptable", "accounting", "FP&A", "structured finance",
-            "actuaire", "actuarial", "ALM", "consolidation", "banking",
+        "description": "Finance d'entreprise & M&A, contrôle de gestion, audit, marchés/quant, risques & trésorerie",
+        "subcategories": [
+            {
+                "id": "fin_corp_ma",
+                "name": "Finance d'entreprise & M&A",
+                "domain_keywords": [
+                    "M&A", "corporate finance", "analyste financier", "financial analyst",
+                    "structured finance", "investment", "private equity", "valuation",
+                    "transaction services", "finance", "financial", "financier",
+                ],
+                "keywords": {
+                    "M&A": 10, "corporate finance": 10, "structured finance": 10,
+                    "financial analyst": 10, "investment": 8, "private equity": 10,
+                    "valuation": 8, "finance": 8, "financial": 8,
+                },
+            },
+            {
+                "id": "fin_controlling",
+                "name": "Contrôle de gestion & FP&A",
+                "domain_keywords": [
+                    "contrôleur de gestion", "controleur de gestion", "contrôle de gestion",
+                    "controlling", "controller", "FP&A", "financial planning", "business controller",
+                ],
+                "keywords": {
+                    "controlling": 10, "contrôle de gestion": 10, "FP&A": 10,
+                    "controller": 10, "budget": 6, "reporting": 6, "SAP": 5, "Power BI": 5,
+                },
+            },
+            {
+                "id": "fin_audit_compta",
+                "name": "Audit & Comptabilité",
+                "domain_keywords": [
+                    "audit", "auditeur", "comptable", "comptabilité", "accounting",
+                    "consolidation", "IFRS", "internal audit",
+                ],
+                "keywords": {
+                    "audit": 10, "auditeur": 10, "accounting": 10, "comptable": 10,
+                    "consolidation": 10, "IFRS": 8,
+                },
+            },
+            {
+                "id": "fin_markets_quant",
+                "name": "Marchés financiers, Trading & Quant",
+                "domain_keywords": [
+                    "trading", "trader", "quant", "quantitative", "asset management",
+                    "structurer", "structuration", "sales & trading", "portfolio", "capital markets",
+                ],
+                "keywords": {
+                    "trading": 10, "quant": 10, "quantitative": 10, "asset management": 10,
+                    "bloomberg": 8, "VBA": 6, "python": 6, "derivatives": 8,
+                },
+            },
+            {
+                "id": "fin_risk_treasury",
+                "name": "Risques, Trésorerie & Actuariat",
+                "domain_keywords": [
+                    "risk", "risques", "credit analyst", "treasury", "trésorerie",
+                    "ALM", "actuaire", "actuarial", "banking",
+                ],
+                "keywords": {
+                    "risk": 10, "treasury": 10, "trésorerie": 10, "credit analyst": 10,
+                    "ALM": 10, "actuarial": 10, "banking": 6,
+                },
+            },
         ],
-        "keywords": {
-            "finance": 10, "financial": 10, "controlling": 10, "contrôle de gestion": 10,
-            "audit": 10, "M&A": 10, "risk": 8, "treasury": 8, "trésorerie": 8,
-            "trading": 8, "quant": 10, "investment": 8, "FP&A": 10, "corporate finance": 10,
-            "structured finance": 10, "IFRS": 6, "bloomberg": 6, "VBA": 5, "python": 5,
-        },
         "avoid_keywords": {
             "marketing": -15, "recrutement": -20, "helpdesk": -15, "développeur": -10,
         },
@@ -82,19 +181,56 @@ BUILTIN_DOMAINS: list[dict[str, Any]] = [
     {
         "id": "business_sales",
         "name": "Business Dev, Commerce & Ventes",
-        "description": "Business development, ingénieur d'affaires, account management, export, ventes B2B, partenariats",
-        "domain_keywords": [
-            "business developer", "business development", "sales", "commercial", "account manager",
-            "key account", "export", "ingénieur d'affaires", "ingenieur d'affaires", "avant-vente",
-            "presales", "pre-sales", "partnerships", "partenariats", "growth", "retail",
-            "trade", "area manager", "responsable commercial", "chargé d'affaires",
-            "client advisor", "customer success",
+        "description": "Business dev & export, ventes B2B, ingénieur d'affaires / avant-vente, partenariats & growth",
+        "subcategories": [
+            {
+                "id": "biz_dev",
+                "name": "Business Development & Export",
+                "domain_keywords": [
+                    "business developer", "business development", "export", "area manager",
+                    "international sales", "expansion", "prospection",
+                ],
+                "keywords": {
+                    "business development": 10, "business developer": 10, "export": 10,
+                    "area manager": 8, "prospection": 6, "B2B": 6,
+                },
+            },
+            {
+                "id": "biz_sales_am",
+                "name": "Ventes B2B & Account Management",
+                "domain_keywords": [
+                    "sales", "commercial", "account manager", "key account",
+                    "responsable commercial", "chargé d'affaires", "client advisor",
+                ],
+                "keywords": {
+                    "sales": 10, "commercial": 10, "account manager": 10, "key account": 10,
+                    "B2B": 6, "CRM": 5, "salesforce": 5, "négociation": 6,
+                },
+            },
+            {
+                "id": "biz_presales",
+                "name": "Ingénieur d'affaires & Avant-vente",
+                "domain_keywords": [
+                    "ingénieur d'affaires", "ingenieur d'affaires", "avant-vente",
+                    "presales", "pre-sales", "solutions engineer", "bid manager",
+                ],
+                "keywords": {
+                    "ingénieur d'affaires": 10, "presales": 10, "avant-vente": 10,
+                    "solutions engineer": 8, "bid manager": 8,
+                },
+            },
+            {
+                "id": "biz_partnerships",
+                "name": "Partenariats, Growth & Customer Success",
+                "domain_keywords": [
+                    "partnerships", "partenariats", "growth", "customer success", "retail", "trade",
+                ],
+                "keywords": {
+                    "partnerships": 10, "partenariats": 10, "customer success": 10,
+                    "growth": 8, "retail": 6,
+                },
+            },
         ],
-        "keywords": {
-            "business development": 10, "business developer": 10, "sales": 10, "commercial": 10,
-            "account manager": 10, "export": 8, "ingénieur d'affaires": 10, "partnerships": 8,
-            "B2B": 6, "CRM": 5, "salesforce": 5, "négociation": 6, "prospection": 6,
-        },
         "avoid_keywords": {
             "comptab": -20, "développeur": -15, "firmware": -20, "juriste": -15,
         },
@@ -102,18 +238,55 @@ BUILTIN_DOMAINS: list[dict[str, Any]] = [
     {
         "id": "marketing_product",
         "name": "Marketing, Produit, Digital & Communication",
-        "description": "Chef de produit, product manager, brand/trade marketing, CRM, e-commerce, communication, UX",
-        "domain_keywords": [
-            "marketing", "product manager", "product owner", "chef de produit", "brand manager",
-            "chef de marque", "digital", "CRM", "e-commerce", "ecommerce", "communication",
-            "content", "social media", "UX", "UI", "merchandising", "category manager",
-            "growth marketing", "acquisition", "events", "événementiel", "PR",
+        "description": "Product management, brand/trade & luxe, digital/e-commerce/CRM, communication & événementiel",
+        "subcategories": [
+            {
+                "id": "mkt_product",
+                "name": "Product Management & UX",
+                "domain_keywords": [
+                    "product manager", "product owner", "chef de produit", "product marketing", "UX", "UI",
+                ],
+                "keywords": {
+                    "product manager": 10, "product owner": 10, "chef de produit": 10,
+                    "UX": 8, "UI": 6, "roadmap": 6,
+                },
+            },
+            {
+                "id": "mkt_brand",
+                "name": "Brand, Trade Marketing & Luxe",
+                "domain_keywords": [
+                    "marketing", "brand manager", "chef de marque", "trade marketing",
+                    "category manager", "merchandising",
+                ],
+                "keywords": {
+                    "marketing": 10, "brand": 10, "merchandising": 8, "trade marketing": 8,
+                    "luxe": 6, "luxury": 6,
+                },
+            },
+            {
+                "id": "mkt_digital",
+                "name": "Digital, E-commerce, CRM & Growth",
+                "domain_keywords": [
+                    "digital", "e-commerce", "ecommerce", "CRM", "growth marketing",
+                    "acquisition", "SEO", "SEA", "traffic manager",
+                ],
+                "keywords": {
+                    "digital": 10, "e-commerce": 10, "CRM": 10, "growth marketing": 10,
+                    "SEO": 8, "acquisition": 8,
+                },
+            },
+            {
+                "id": "mkt_comm",
+                "name": "Communication, Contenu & Événementiel",
+                "domain_keywords": [
+                    "communication", "content", "social media", "PR", "relations presse",
+                    "events", "événementiel",
+                ],
+                "keywords": {
+                    "communication": 10, "social media": 8, "content": 8, "events": 8, "PR": 8,
+                },
+            },
         ],
-        "keywords": {
-            "marketing": 10, "product manager": 10, "chef de produit": 10, "brand": 8,
-            "digital": 8, "e-commerce": 8, "CRM": 8, "communication": 8, "merchandising": 8,
-            "social media": 6, "SEO": 6, "UX": 6, "luxe": 5, "luxury": 5,
-        },
         "avoid_keywords": {
             "comptab": -20, "audit": -15, "firmware": -20, "maintenance": -15,
         },
@@ -121,21 +294,69 @@ BUILTIN_DOMAINS: list[dict[str, Any]] = [
     {
         "id": "industrie_inge",
         "name": "Ingénierie industrielle, Mécanique, Énergie & R&D",
-        "description": "Mécanique, procédés, énergie/renouvelables, BTP/génie civil, aéronautique, chimie, qualité, électronique",
-        "domain_keywords": [
-            "mechanical", "mécanique", "industrial engineer", "ingénieur industriel",
-            "production", "manufacturing", "process", "procédés", "energy", "énergie",
-            "renewable", "renouvelable", "civil engineer", "génie civil", "BTP", "construction",
-            "chemical", "chimie", "electrical", "électrique", "electronics", "électronique",
-            "aerospace", "aéronautique", "R&D", "qualité", "quality", "méthodes", "maintenance",
-            "HSE", "environnement", "environment", "sustainability", "ESG", "FPGA", "hardware",
+        "description": "Mécanique & aéro, énergie & ESG, BTP/génie civil, production/procédés/qualité, électronique hardware",
+        "subcategories": [
+            {
+                "id": "ind_meca_aero",
+                "name": "Mécanique, Aéronautique & R&D",
+                "domain_keywords": [
+                    "mechanical", "mécanique", "aerospace", "aéronautique", "R&D",
+                    "automotive", "automobile", "design engineer",
+                ],
+                "keywords": {
+                    "mechanical": 10, "mécanique": 10, "aerospace": 10, "aéronautique": 10,
+                    "R&D": 8, "CAD": 6, "CATIA": 6, "SolidWorks": 6,
+                },
+            },
+            {
+                "id": "ind_energy_esg",
+                "name": "Énergie, Renouvelables & Environnement / ESG",
+                "domain_keywords": [
+                    "energy", "énergie", "renewable", "renouvelable", "environnement",
+                    "environment", "sustainability", "ESG", "décarbonation", "nuclear", "nucléaire",
+                ],
+                "keywords": {
+                    "energy": 10, "énergie": 10, "renewable": 10, "sustainability": 10,
+                    "ESG": 8, "environment": 8, "solar": 6, "hydrogen": 6,
+                },
+            },
+            {
+                "id": "ind_btp",
+                "name": "BTP, Génie civil & Construction",
+                "domain_keywords": [
+                    "civil engineer", "génie civil", "BTP", "construction",
+                    "conducteur de travaux", "structural engineer", "bâtiment",
+                ],
+                "keywords": {
+                    "civil": 10, "génie civil": 10, "construction": 10, "BTP": 10, "BIM": 6,
+                },
+            },
+            {
+                "id": "ind_prod_qual",
+                "name": "Production, Procédés, Qualité & Maintenance",
+                "domain_keywords": [
+                    "industrial engineer", "ingénieur industriel", "production", "manufacturing",
+                    "process", "procédés", "chemical", "chimie", "qualité", "quality",
+                    "méthodes", "maintenance", "HSE",
+                ],
+                "keywords": {
+                    "manufacturing": 10, "production": 10, "process": 10, "qualité": 8,
+                    "quality": 8, "chemical": 8, "maintenance": 8, "HSE": 8, "lean": 6,
+                },
+            },
+            {
+                "id": "ind_elec_hw",
+                "name": "Électronique & Hardware",
+                "domain_keywords": [
+                    "electrical", "électrique", "electronics", "électronique",
+                    "FPGA", "hardware", "PCB", "ASIC",
+                ],
+                "keywords": {
+                    "electronics": 10, "électronique": 10, "electrical": 10,
+                    "hardware": 10, "FPGA": 10, "PCB": 8,
+                },
+            },
         ],
-        "keywords": {
-            "mechanical": 10, "mécanique": 10, "energy": 10, "énergie": 10, "renewable": 10,
-            "manufacturing": 8, "production": 8, "process": 8, "civil": 8, "construction": 8,
-            "aerospace": 10, "aéronautique": 10, "R&D": 8, "electronics": 8, "électronique": 8,
-            "sustainability": 6, "CAD": 6, "CATIA": 6, "SolidWorks": 6,
-        },
         "avoid_keywords": {
             "comptab": -20, "marketing": -15, "recrutement": -20, "social media": -20,
         },
@@ -143,18 +364,42 @@ BUILTIN_DOMAINS: list[dict[str, Any]] = [
     {
         "id": "supply_achats",
         "name": "Supply Chain, Achats & Logistique",
-        "description": "Supply chain, achats/procurement, logistique internationale, transport, S&OP, opérations",
-        "domain_keywords": [
-            "supply chain", "logistique", "logistics", "achats", "acheteur", "buyer",
-            "procurement", "purchasing", "sourcing", "transport", "operations", "opérations",
-            "planning", "planification", "demand planner", "S&OP", "inventory", "import",
-            "export", "flux", "warehouse", "entrepôt", "freight",
+        "description": "Supply chain & S&OP, achats / procurement, logistique internationale & transport",
+        "subcategories": [
+            {
+                "id": "sup_chain",
+                "name": "Supply Chain, Opérations & S&OP",
+                "domain_keywords": [
+                    "supply chain", "operations", "opérations", "planning", "planification",
+                    "demand planner", "S&OP", "inventory", "flux",
+                ],
+                "keywords": {
+                    "supply chain": 10, "S&OP": 10, "demand planner": 10, "operations": 8,
+                    "SAP": 6, "ERP": 6, "lean": 6,
+                },
+            },
+            {
+                "id": "sup_achats",
+                "name": "Achats, Procurement & Sourcing",
+                "domain_keywords": [
+                    "achats", "acheteur", "buyer", "procurement", "purchasing", "sourcing",
+                ],
+                "keywords": {
+                    "procurement": 10, "achats": 10, "buyer": 10, "sourcing": 10, "purchasing": 8,
+                },
+            },
+            {
+                "id": "sup_logistique",
+                "name": "Logistique internationale & Transport",
+                "domain_keywords": [
+                    "logistique", "logistics", "transport", "import", "export",
+                    "warehouse", "entrepôt", "freight",
+                ],
+                "keywords": {
+                    "logistique": 10, "logistics": 10, "transport": 8, "freight": 8, "warehouse": 8,
+                },
+            },
         ],
-        "keywords": {
-            "supply chain": 10, "logistique": 10, "logistics": 10, "procurement": 10,
-            "achats": 10, "buyer": 10, "sourcing": 8, "operations": 8, "S&OP": 10,
-            "demand planner": 10, "SAP": 6, "ERP": 6, "lean": 6,
-        },
         "avoid_keywords": {
             "développeur": -15, "social media": -20, "juriste": -15, "recrutement": -20,
         },
@@ -162,18 +407,40 @@ BUILTIN_DOMAINS: list[dict[str, Any]] = [
     {
         "id": "conseil_projet",
         "name": "Conseil, Stratégie & Gestion de projet",
-        "description": "Conseil en management/stratégie, chef de projet, PMO, transformation, business analyst",
-        "domain_keywords": [
-            "consultant", "consulting", "conseil", "project manager", "chef de projet",
-            "PMO", "strategy", "stratégie", "transformation", "business analyst",
-            "organization", "organisation", "chief of staff", "program manager",
-            "operations manager", "change management",
+        "description": "Conseil en stratégie/management, chef de projet & PMO, transformation & business analysis",
+        "subcategories": [
+            {
+                "id": "cons_strat",
+                "name": "Conseil en Stratégie & Management",
+                "domain_keywords": [
+                    "consultant", "consulting", "conseil", "strategy", "stratégie", "chief of staff",
+                ],
+                "keywords": {
+                    "consultant": 10, "consulting": 10, "strategy": 10,
+                    "stratégie": 10, "chief of staff": 10,
+                },
+            },
+            {
+                "id": "cons_pmo",
+                "name": "Chef de projet, PMO & Programme",
+                "domain_keywords": [
+                    "project manager", "chef de projet", "PMO", "program manager", "operations manager",
+                ],
+                "keywords": {
+                    "project manager": 10, "chef de projet": 10, "PMO": 10, "program manager": 10,
+                },
+            },
+            {
+                "id": "cons_transfo",
+                "name": "Transformation & Business Analysis",
+                "domain_keywords": [
+                    "transformation", "business analyst", "organization", "organisation", "change management",
+                ],
+                "keywords": {
+                    "transformation": 10, "business analyst": 10, "change management": 8, "organisation": 8,
+                },
+            },
         ],
-        "keywords": {
-            "consultant": 10, "consulting": 10, "strategy": 10, "stratégie": 10,
-            "project manager": 10, "chef de projet": 10, "PMO": 10, "transformation": 8,
-            "business analyst": 8, "chief of staff": 10,
-        },
         "avoid_keywords": {
             "helpdesk": -15, "maintenance": -15, "comptab": -15,
         },
@@ -181,23 +448,65 @@ BUILTIN_DOMAINS: list[dict[str, Any]] = [
     {
         "id": "rh_juridique",
         "name": "RH, Juridique & Compliance",
-        "description": "Ressources humaines, talent acquisition, droit des affaires, contract management, conformité",
-        "domain_keywords": [
-            "RH", "HR", "human resources", "ressources humaines", "recrutement",
-            "talent acquisition", "people", "legal", "juriste", "juridique",
-            "compliance", "conformité", "contract manager", "paralegal", "regulatory",
-            "counsel", "C&B", "compensation",
+        "description": "Ressources humaines & recrutement, juridique & contract management, compliance & réglementaire",
+        "subcategories": [
+            {
+                "id": "rh_talent",
+                "name": "Ressources Humaines & Recrutement",
+                "domain_keywords": [
+                    "RH", "HR", "human resources", "ressources humaines", "recrutement",
+                    "talent acquisition", "people", "C&B", "compensation",
+                ],
+                "keywords": {
+                    "HR": 10, "RH": 10, "human resources": 10, "ressources humaines": 10,
+                    "talent acquisition": 10, "recrutement": 8,
+                },
+            },
+            {
+                "id": "rh_legal",
+                "name": "Juridique & Contract Management",
+                "domain_keywords": [
+                    "legal", "juriste", "juridique", "contract manager", "paralegal", "counsel", "droit",
+                ],
+                "keywords": {
+                    "legal": 10, "juriste": 10, "contract manager": 10, "counsel": 8, "droit": 8,
+                },
+            },
+            {
+                "id": "rh_compliance",
+                "name": "Compliance & Affaires réglementaires",
+                "domain_keywords": [
+                    "compliance", "conformité", "regulatory", "réglementaire", "GDPR", "RGPD", "KYC",
+                ],
+                "keywords": {
+                    "compliance": 10, "conformité": 10, "regulatory": 10, "KYC": 8, "RGPD": 8,
+                },
+            },
         ],
-        "keywords": {
-            "HR": 10, "RH": 10, "human resources": 10, "ressources humaines": 10,
-            "talent acquisition": 10, "legal": 10, "juriste": 10, "compliance": 10,
-            "contract manager": 10, "regulatory": 8,
-        },
         "avoid_keywords": {
             "développeur": -15, "embedded": -20, "maintenance": -15,
         },
     },
 ]
+
+
+def _hydrate_domain(d: dict[str, Any]) -> dict[str, Any]:
+    """Dérive domain_keywords et keywords globaux d'un domaine à partir de ses sous-catégories."""
+    dom_kws: list[str] = list(d.get("domain_keywords") or [])
+    kws: dict[str, int] = dict(d.get("keywords") or {})
+    for sub in d.get("subcategories") or []:
+        for k in sub.get("domain_keywords") or []:
+            if k not in dom_kws:
+                dom_kws.append(k)
+        for k, v in (sub.get("keywords") or {}).items():
+            kws[k] = max(kws.get(k, 0), int(v))
+    d["domain_keywords"] = dom_kws
+    d["keywords"] = kws
+    return d
+
+
+for _d in BUILTIN_DOMAINS:
+    _hydrate_domain(_d)
 
 BUILTIN_REGIONS: list[dict[str, Any]] = [
     {
@@ -408,7 +717,7 @@ def seed_presets(db: Any) -> None:
     rows: list[tuple[str, str, str, str, dict[str, Any], int, bool]] = []
     for idx, d in enumerate(BUILTIN_DOMAINS):
         rows.append((d["id"], "domain", d["name"], d["description"],
-                     {k: d[k] for k in ("domain_keywords", "keywords", "avoid_keywords")}, idx, True))
+                     {k: d[k] for k in ("domain_keywords", "keywords", "avoid_keywords", "subcategories")}, idx, True))
     for idx, r in enumerate(BUILTIN_REGIONS):
         rows.append((r["id"], "region", r["name"], r["description"],
                      {"short": r["short"], "cities": r["cities"], "countries": r["countries"]}, idx, True))
@@ -431,6 +740,7 @@ def build_config(
     db: Any,
     *,
     domains: list[str],
+    sub_domains: list[str] | None = None,
     region_levels: dict[str, str],
     extra_keywords: list[str] | None = None,
     avoid_keywords: list[str] | None = None,
@@ -456,22 +766,41 @@ def build_config(
     region_map = {p["id"]: p for p in db.list_presets("region")}
     pack_map = {p["id"]: p for p in db.list_presets("source_pack")}
 
-    # 1. Métier : union des presets sélectionnés + mots-clés libres
+    # 1. Métier : sous-catégories cochées (prioritaires) ou domaines entiers + mots-clés libres
     dom_kws: list[str] = []
     kw_weights: dict[str, int] = {}
     avoid_weights: dict[str, int] = {}
-    for did in domains:
-        p = domain_map.get(did)
-        if not p:
-            continue
+    sub_set = {s for s in (sub_domains or []) if s}
+    selected_domains: list[str] = []
+    selected_subs: list[str] = []
+
+    for did, p in domain_map.items():
         data = p["data"]
-        for k in data.get("domain_keywords") or []:
-            if k not in dom_kws:
-                dom_kws.append(k)
-        for k, v in (data.get("keywords") or {}).items():
-            kw_weights[k] = max(kw_weights.get(k, 0), int(v))
-        for k, v in (data.get("avoid_keywords") or {}).items():
-            avoid_weights[k] = min(avoid_weights.get(k, 0), int(v))
+        subs = data.get("subcategories") or []
+        picked_subs = [s for s in subs if s.get("id") in sub_set]
+        if picked_subs:
+            selected_domains.append(did)
+            for s in picked_subs:
+                selected_subs.append(s["id"])
+                for k in s.get("domain_keywords") or []:
+                    if k not in dom_kws:
+                        dom_kws.append(k)
+                for k, v in (s.get("keywords") or {}).items():
+                    kw_weights[k] = max(kw_weights.get(k, 0), int(v))
+            for k, v in (data.get("avoid_keywords") or {}).items():
+                avoid_weights[k] = min(avoid_weights.get(k, 0), int(v))
+        elif did in domains:
+            selected_domains.append(did)
+            for s in subs:
+                if s.get("id"):
+                    selected_subs.append(s["id"])
+            for k in data.get("domain_keywords") or []:
+                if k not in dom_kws:
+                    dom_kws.append(k)
+            for k, v in (data.get("keywords") or {}).items():
+                kw_weights[k] = max(kw_weights.get(k, 0), int(v))
+            for k, v in (data.get("avoid_keywords") or {}).items():
+                avoid_weights[k] = min(avoid_weights.get(k, 0), int(v))
 
     for k in extra_keywords or []:
         if k not in dom_kws:
@@ -558,7 +887,8 @@ def build_config(
 
     # 6. Mémorise la sélection UI pour pré-remplir /reglages proprement
     ui_selection = {
-        "domains": list(domains),
+        "domains": selected_domains,
+        "sub_domains": selected_subs,
         "region_levels": {k: v for k, v in region_levels.items() if v in level_points},
         "extra_keywords": list(extra_keywords or []),
         "avoid_keywords": list(avoid_keywords or []),
@@ -598,6 +928,7 @@ def fresh_ui_selection(db: Any) -> dict[str, Any]:
     packs = [p["id"] for p in db.list_presets("source_pack") if p["data"].get("default_enabled", True)]
     return {
         "domains": [],
+        "sub_domains": [],
         "region_levels": {},
         "extra_keywords": [],
         "avoid_keywords": [],
@@ -622,7 +953,15 @@ _LEGACY_REGION_LABELS = {
 def default_ui_selection(raw: dict[str, Any]) -> dict[str, Any]:
     """Renvoie la sélection UI (ou une déduction raisonnable si la config vient d'un config.yaml manuel)."""
     if isinstance(raw.get("ui_selection"), dict):
-        return raw["ui_selection"]
+        sel = dict(raw["ui_selection"])
+        if "sub_domains" not in sel:
+            # Migration douce d'une ancienne sélection (domaines sans sous-catégories)
+            subs: list[str] = []
+            for d in BUILTIN_DOMAINS:
+                if d["id"] in (sel.get("domains") or []):
+                    subs.extend(s["id"] for s in d.get("subcategories") or [])
+            sel["sub_domains"] = subs
+        return sel
     from .scoring import _fold
     prof = raw.get("profile") or {}
     alerts = raw.get("alerts") or {}
@@ -663,13 +1002,22 @@ def default_ui_selection(raw: dict[str, Any]) -> dict[str, Any]:
                     priority_cities.append(city)
     prof_kws = {_fold(k) for k in (prof.get("domain_keywords") or []) if isinstance(k, str)}
     domains = []
+    sub_domains = []
     for d in BUILTIN_DOMAINS:
-        dk = {_fold(k) for k in d["domain_keywords"]}
-        if len(dk & prof_kws) >= 3:
+        matched_subs = [
+            s["id"] for s in d.get("subcategories") or []
+            if len({_fold(k) for k in s.get("domain_keywords") or []} & prof_kws) >= 2
+        ]
+        if matched_subs:
             domains.append(d["id"])
+            sub_domains.extend(matched_subs)
+        elif len({_fold(k) for k in d["domain_keywords"]} & prof_kws) >= 3:
+            domains.append(d["id"])
+            sub_domains.extend(s["id"] for s in d.get("subcategories") or [])
     default_packs = [p["id"] for p in BUILTIN_SOURCE_PACKS if p.get("default_enabled", True)]
     return {
         "domains": domains,
+        "sub_domains": sub_domains,
         "region_levels": region_levels,
         "extra_keywords": [],
         "avoid_keywords": [],

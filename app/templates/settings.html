@@ -13,16 +13,44 @@
 
   <section class="panel">
     <h1>1. Ton métier</h1>
-    <p class="muted small">Sélectionne un ou plusieurs domaines (ou laisse vide pour tout suivre sans filtre métier).</p>
-    <div class="preset-grid">
+    <p class="muted small">Clique sur une catégorie pour ouvrir ses sous-catégories et cocher précisément ce que tu cherches (ou laisse tout vide pour suivre tous les métiers).</p>
+    {% set sel_subs = sel.sub_domains or [] %}
+    <div class="domain-grid">
       {% for d in domains %}
+      {% set subs = d.data.subcategories or [] %}
+      {% set picked = subs | selectattr('id', 'in', sel_subs) | list %}
+      {% if subs %}
+      <details class="domain-card {{ 'has-sel' if picked }}" data-domain-card {{ 'open' if picked }}>
+        <summary>
+          <span class="domain-head">
+            <b>{{ d.name }}</b>
+            <small class="muted">{{ d.description }}</small>
+          </span>
+          <span class="domain-badge" data-domain-badge {{ 'hidden' if not picked }}>{{ 'Tout' if picked and picked|length == subs|length else (picked|length ~ '/' ~ subs|length) }}</span>
+        </summary>
+        <div class="sub-panel">
+          <div class="sub-bar">
+            <button type="button" class="sub-toggle" data-domain-toggle>{{ 'Tout décocher' if picked and picked|length == subs|length else 'Tout cocher' }}</button>
+          </div>
+          <div class="sub-list">
+            {% for s in subs %}
+            <label class="sub-chip">
+              <input type="checkbox" name="sub_domains" value="{{ s.id }}" {{ 'checked' if s.id in sel_subs }}>
+              <span>{{ s.name }}</span>
+            </label>
+            {% endfor %}
+          </div>
+        </div>
+      </details>
+      {% else %}
       <label class="preset-card">
-        <input type="checkbox" name="domains" value="{{ d.id }}" {{ 'checked' if d.id in sel.domains }}>
+        <input type="checkbox" name="domains" value="{{ d.id }}" {{ 'checked' if d.id in (sel.domains or []) }}>
         <span>
           <b>{{ d.name }}</b>
           <small class="muted">{{ d.description }}</small>
         </span>
       </label>
+      {% endif %}
       {% endfor %}
     </div>
     <div class="form-grid">

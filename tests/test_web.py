@@ -182,7 +182,8 @@ def test_setup_wizard_and_settings_hot_reload(settings, monkeypatch):
         setup = c.get("/setup")
         assert setup.status_code == 200 and "Bienvenue sur VIE Watch" in setup.text
         assert "Singapour / Bangkok" not in setup.text
-        assert 'value="tech_data_ia" checked' not in setup.text
+        assert 'class="domain-card' in setup.text and 'name="sub_domains"' in setup.text
+        assert 'value="tech_ia_data"' in setup.text and 'value="tech_ia_data" checked' not in setup.text
         assert 'value="core" checked' in setup.text
         for opt_pack in ("banque_finance", "industrie_energie", "tech_scaleups", "cci_apac"):
             assert f'value="{opt_pack}" checked' not in setup.text
@@ -194,10 +195,10 @@ def test_setup_wizard_and_settings_hot_reload(settings, monkeypatch):
         c.post("/setup", data={"csrf": tok, "digest_time": "99:99"}, follow_redirects=False)
         assert m.needs_setup() is True
 
-        # Soumission de /setup : Finance en Europe + monde entier + durée 36 mois + sans Telegram
+        # Soumission de /setup : sous-catégories Finance en Europe + monde entier + durée 36 mois + sans Telegram
         r_post = c.post("/setup", data={
             "csrf": tok,
-            "domains": ["finance_audit"],
+            "sub_domains": ["fin_corp_ma", "fin_controlling"],
             "region_west_europe": "priority",
             "worldwide": "1",
             "source_packs": ["core", "banque_finance"],
@@ -212,6 +213,8 @@ def test_setup_wizard_and_settings_hot_reload(settings, monkeypatch):
         }, follow_redirects=False)
         assert r_post.status_code == 303 and r_post.headers["location"] == "/"
         assert m.settings.profile["duration_max"] == 36
+        assert m.settings.raw["ui_selection"]["sub_domains"] == ["fin_corp_ma", "fin_controlling"]
+        assert m.settings.raw["ui_selection"]["domains"] == ["finance_audit"]
         assert m.db.get_setting("telegram") is None  # pas d'écrasement silencieux d'un futur .env
 
         # En mode monde entier : une offre à Tokyo apparaît bien sur / avec la puce « Monde entier »
@@ -231,13 +234,15 @@ def test_setup_wizard_and_settings_hot_reload(settings, monkeypatch):
         assert any(s["name"] == "Société Générale" for s in m.settings.sources)
         assert not any(s["name"] == "CCI France Singapour" for s in m.settings.sources)
 
-        # Ajout de Telegram dans /reglages : token jamais réaffiché, conservé si champ vide
+        # Ajout de Telegram dans /reglages : sous-catégories pré-cochées, token jamais réaffiché, conservé si champ vide
         reg = c.get("/reglages")
         assert reg.status_code == 200 and 'class="import-form"' in reg.text and 'class="note"' not in reg.text
+        assert 'value="fin_corp_ma" checked' in reg.text and 'value="fin_controlling" checked' in reg.text
+        assert 'value="fin_audit_compta" checked' not in reg.text and ">2/5<" in reg.text
         tok2 = csrf_of(reg.text)
         c.post("/reglages", data={
             "csrf": tok2,
-            "domains": ["finance_audit"],
+            "sub_domains": ["fin_corp_ma"],
             "region_west_europe": "priority",
             "source_packs": ["core"],
             "alert_mode": "strict",
@@ -248,12 +253,14 @@ def test_setup_wizard_and_settings_hot_reload(settings, monkeypatch):
         }, follow_redirects=False)
         assert m.runner.tg.token == "123456:SUPERSECRETTOKEN"
         assert m.runner.tg.chat_id == "424242"
+        assert m.settings.raw["ui_selection"]["sub_domains"] == ["fin_corp_ma"]
 
         reg2 = c.get("/reglages")
         assert "123456:SUPERSECRETTOKEN" not in reg2.text and "Déjà configuré" in reg2.text
+        assert 'value="fin_corp_ma" checked' in reg2.text and ">1/5<" in reg2.text
         c.post("/reglages", data={
             "csrf": tok2,
-            "domains": ["finance_audit"],
+            "sub_domains": ["fin_corp_ma"],
             "region_west_europe": "priority",
             "source_packs": ["core"],
             "alert_mode": "strict",
