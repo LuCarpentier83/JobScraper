@@ -18,20 +18,14 @@ from typing import Any
 
 import httpx
 
+from ..pay import ISO_COUNTRIES
 from .base import Source, SourceError, clean
 
 BASE = "https://www.iagora.com/work/en/VIE"
 PAGE_SIZE = 50
 
-# Drapeau de la carte (flag_xx.gif) → pays, en anglais pour que les zones de config.yaml le reconnaissent
-FLAGS = {
-    "sg": "SINGAPORE", "th": "THAILAND", "vn": "VIETNAM", "my": "MALAYSIA", "id": "INDONESIA",
-    "ph": "PHILIPPINES", "kh": "CAMBODIA", "la": "LAOS", "mm": "MYANMAR", "bn": "BRUNEI",
-    "jp": "JAPAN", "kr": "SOUTH KOREA", "tw": "TAIWAN", "hk": "HONG KONG",
-    "au": "AUSTRALIA", "nz": "NEW ZEALAND", "cn": "CHINA", "in": "INDIA",
-    "fr": "FRANCE", "de": "GERMANY", "uk": "UNITED KINGDOM", "gb": "UNITED KINGDOM", "us": "UNITED STATES",
-    "ca": "CANADA", "be": "BELGIUM", "nl": "NETHERLANDS", "es": "SPAIN", "it": "ITALY", "ch": "SWITZERLAND",
-}
+# Drapeau de la carte (flag_xx.gif) → pays en anglais (table mondiale partagée avec pay.py)
+FLAGS = {k.lower(): v for k, v in ISO_COUNTRIES.items()}
 TITLE_RE = re.compile(r"^(?P<title>.*) at (?P<company>.+?) - (?P<place>.+?) \| iAgora", re.S)
 
 

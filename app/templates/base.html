@@ -8,7 +8,7 @@
   <meta name="csrf" content="{{ csrf }}">
   <title>{% block title %}VIE Watch{% endblock %}</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%2314532d'/><path transform='translate(4 4) rotate(45 12 12)' fill='white' d='M12 2c.9 0 1.5.8 1.5 2v5.2L22 14v2l-8.5-2.6v5.2l2.5 1.8V22l-4-1-4 1v-1.6l2.5-1.8v-5.2L2 16v-2l8.5-4.8V4c0-1.2.6-2 1.5-2z'/></svg>">
-  <link rel="stylesheet" href="/static/style.css?v=17">
+  <link rel="stylesheet" href="/static/style.css?v=19">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -22,9 +22,10 @@
   <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20.5 12a8.5 8.5 0 1 1-2.6-6.1"/><path d="M20.5 3.5v5h-5"/></symbol>
   <symbol id="i-note" viewBox="0 0 24 24"><path d="M5 4h10l4 4v12H5z"/><path d="M9 12h6M9 16h4"/></symbol>
   <symbol id="i-follow" viewBox="0 0 24 24"><path d="M6 3.5h12v17l-6-4-6 4z"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2.2" fill="var(--bg)"/><circle cx="15" cy="12" r="2.2" fill="var(--bg)"/><circle cx="10" cy="18" r="2.2" fill="var(--bg)"/></symbol>
 </svg>
 {% set path = request.url.path %}
-{% set page_name = {'/': 'Offres', '/suivi': 'Suivi', '/sources': 'Sources'}.get(path, 'Offre') %}
+{% set page_name = {'/': 'Offres', '/suivi': 'Suivi', '/sources': 'Sources', '/reglages': 'Réglages', '/setup': 'Configuration'}.get(path, 'Offre') %}
 <header class="top">
   <a class="brand" href="/"><span class="logo"><svg class="i" aria-hidden="true"><use href="#i-plane"/></svg></span><span class="name">VIE&nbsp;Watch</span></a>
   <span class="page-name" aria-hidden="true">{{ page_name }}</span>
@@ -32,18 +33,21 @@
     <a href="/" class="{{ 'on' if path == '/' }}"><svg class="i" aria-hidden="true"><use href="#i-list"/></svg><span>Offres</span></a>
     <a href="/suivi" class="{{ 'on' if path == '/suivi' }}"><svg class="i" aria-hidden="true"><use href="#i-follow"/></svg><span>Suivi</span></a>
     <a href="/sources" class="{{ 'on' if path == '/sources' }}"><svg class="i" aria-hidden="true"><use href="#i-pulse"/></svg><span>Sources</span></a>
+    <a href="/reglages" class="{{ 'on' if path in ('/reglages', '/setup') }}"><svg class="i" aria-hidden="true"><use href="#i-sliders"/></svg><span>Réglages</span></a>
   </nav>
+  {% if path != '/setup' %}
   {# Sur téléphone : actualiser depuis n'importe quelle page, sous le pouce de l'en-tête #}
   <form method="post" action="/scan" class="top-refresh">
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ here }}">
     <button type="submit" aria-label="Chercher de nouvelles offres" title="Chercher de nouvelles offres" {{ 'disabled' if running }}><svg class="i {{ 'spin' if running }}" aria-hidden="true"><use href="#i-refresh"/></svg></button>
   </form>
+  {% endif %}
 </header>
 <main>
 {# Sur l'accueil, la ligne d'état dit déjà qu'un scan tourne : pas de bandeau en plus #}
 {% if flash and not (path == '/' and flash.text.startswith('Scan lancé')) %}<div class="alert {{ flash.kind }}" role="status">{{ flash.text }}</div>{% endif %}
 {% block content %}{% endblock %}
 </main>
-<script src="/static/app.js?v=7" defer></script>
+<script src="/static/app.js?v=9" defer></script>
 </body>
 </html>

@@ -113,7 +113,7 @@
 
   // Notes de la page de détail : enregistrées sur place
   document.addEventListener('submit', async (e) => {
-    const form = e.target.closest('form.note');
+    const form = e.target.closest('form.note[action$="/note"]');
     if (!form) return;
     e.preventDefault();
     const out = form.querySelector('.saved');
@@ -175,5 +175,56 @@
       document.querySelectorAll('form[action="/scan"] button').forEach(b => { b.disabled = false; });
       document.querySelectorAll('.i.spin').forEach(i => i.classList.remove('spin'));
     }, 10000);
+  }
+
+  // Réglages : détecter automatiquement le Chat ID Telegram via getUpdates
+  const tgBtn = document.querySelector('[data-tg-detect]');
+  if (tgBtn) {
+    tgBtn.addEventListener('click', async () => {
+      const tokenEl = document.getElementById('telegram_token');
+      const chatEl = document.getElementById('telegram_chat_id');
+      const statusEl = document.querySelector('[data-tg-status]');
+      tgBtn.disabled = true;
+      if (statusEl) statusEl.textContent = 'Recherche en cours…';
+      try {
+        const r = await fetch('/api/telegram-detect', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF': csrf },
+          body: JSON.stringify({ token: tokenEl?.value || '' }),
+        });
+        const data = await r.json();
+        if (!r.ok || !data.ok) {
+          throw new Error(data.error || 'Impossible de contacter Telegram.');
+        }
+        const chats = data.chats || [];
+        if (!chats.length) {
+          if (statusEl) statusEl.textContent = 'Aucun message trouvé : envoie /start à ton bot sur Telegram puis réessaie.';
+        } else {
+          if (chatEl) chatEl.value = chats[0].id;
+          const who = chats[0].name ? ` (${chats[0].name})` : '';
+          if (statusEl) statusEl.textContent = `Chat ID détecté : ${chats[0].id}${who} — clique sur Enregistrer.`;
+        }
+      } catch (err) {
+        if (statusEl) statusEl.textContent = err.message;
+      } finally {
+        tgBtn.disabled = false;
+      }
+    });
+  }
+
+  // Réglages : adapter l'aide, le placeholder et les champs HTML selon le type de source personnalisé
+  const kindSel = document.querySelector('[data-source-kind]');
+  if (kindSel) {
+    const syncKind = () => {
+      const opt = kindSel.selectedOptions[0];
+      const lbl = document.querySelector('[data-target-label]');
+      const inp = document.querySelector('[data-target-input]');
+      if (lbl && opt?.dataset.hint) lbl.textContent = opt.dataset.hint;
+      if (inp && opt?.dataset.placeholder) inp.placeholder = opt.dataset.placeholder;
+      const isHtml = kindSel.value === 'html';
+      document.querySelectorAll('.html-only').forEach(el => { el.hidden = !isHtml; });
+    };
+    kindSel.addEventListener('change', syncKind);
+    syncKind();
   }
 })();

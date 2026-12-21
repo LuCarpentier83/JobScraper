@@ -14,6 +14,7 @@ from urllib.parse import quote
 
 import httpx
 
+from ..notify import safe_scrape_url
 from .base import Source, SourceError, clean, looks_like_vie, request_response
 
 MARK = "phApp.ddo = "
@@ -35,8 +36,15 @@ class PhenomSource(Source):
     max_pages = 8
     page_pause = 2.0
 
+    def __init__(self, name: str, cfg: dict[str, Any]):
+        super().__init__(name, cfg)
+        url = safe_scrape_url(cfg.get("url"))
+        if not url:
+            raise SourceError(f"URL Phenom invalide ou privée : {cfg.get('url')!r}")
+        self.base_url = url.rstrip("/")
+
     def normalize(self, j: dict[str, Any]) -> dict[str, Any] | None:
-        base = self.cfg["url"].rstrip("/")
+        base = self.base_url
         raw_id = j.get("jobId") or j.get("reqId") or j.get("jobSeqNo")
         if not raw_id:
             return None
@@ -55,7 +63,7 @@ class PhenomSource(Source):
         )
 
     async def fetch(self, client: httpx.AsyncClient) -> list[dict[str, Any]]:
-        base = self.cfg["url"].rstrip("/")
+        base = self.base_url
         kw = quote(self.cfg.get("keywords", "VIE"))
         out: dict[str, dict[str, Any]] = {}
         for page in range(self.max_pages):

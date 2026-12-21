@@ -19,6 +19,8 @@ from datetime import date, datetime
 from functools import lru_cache
 from typing import Any
 
+from .pay import city_spellings, country_key, country_spellings
+
 BF_FAMILIES = {
     19: "Finance", 24: "Systèmes d'information", 58: "Gestion de la production industrielle",
     59: "Production industrielle", 81: "Santé", 89: "Commerce & services", 100: "RH",
@@ -75,9 +77,48 @@ def _matches(place: str, names: list[str]) -> bool:
     return False
 
 
+def _expand_names(cities: list[str], countries: list[str], *, skip_broad: bool = False) -> list[str]:
+    """Déploie les variantes FR/EN des villes et pays (sans jamais injecter de code ISO 2 lettres dans le texte)."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for c in cities:
+        if skip_broad and _fold(c).strip() in _BROAD_REGIONS:
+            continue
+        for v in city_spellings(c):
+            fv = _fold(v).strip()
+            if fv and fv not in seen:
+                seen.add(fv)
+                out.append(v)
+    for c in countries:
+        if skip_broad and _fold(c).strip() in _BROAD_REGIONS:
+            continue
+        variants = set(country_spellings(country_key(c))) | {c}
+        for v in variants:
+            fv = _fold(v).strip()
+            if len(fv) <= 2 or fv in seen:
+                continue
+            seen.add(fv)
+            out.append(v)
+    return out
+
+
+def _matches_country_field(country: str | None, countries: list[str], *, skip_broad: bool = False) -> bool:
+    """Compare le champ `country` de l'offre par clé normalisée (gère les codes ISO comme UK/US/SG/BR)."""
+    if not country or not countries:
+        return False
+    ck = country_key(country)
+    if not ck or (skip_broad and _fold(ck) in _BROAD_REGIONS):
+        return False
+    targets = {country_key(c) for c in countries if not (skip_broad and _fold(c).strip() in _BROAD_REGIONS)}
+    return ck in targets
+
+
 # Termes régionaux génériques : ils classent une offre sans pays précis, mais ne doivent jamais
 # annuler une exclusion explicite (ex. « APAC - Shanghai » reste exclu).
-_BROAD_REGIONS = {"asia", "asie", "apac"}
+_BROAD_REGIONS = {
+    "asia", "asie", "apac", "europe", "emea", "americas", "ameriques",
+    "latam", "mena", "middle east", "moyen orient", "africa", "afrique",
+}
 
 
 def _specific_destination_matches(o: dict[str, Any], profile: dict[str, Any]) -> bool:
@@ -87,8 +128,11 @@ def _specific_destination_matches(o: dict[str, Any], profile: dict[str, Any]) ->
     for z in profile.get("destinations") or []:
         if z.get("default"):
             continue
-        names = [n for n in list(z.get("cities") or []) + list(z.get("countries") or [])
-                 if _fold(n).strip() not in _BROAD_REGIONS]
+        cities = list(z.get("cities") or [])
+        countries = list(z.get("countries") or [])
+        if _matches_country_field(o.get("country"), countries, skip_broad=True):
+            return True
+        names = _expand_names(cities, countries, skip_broad=True)
         if _matches(place, names) or (title and _matches(title, names)):
             return True
     return False
@@ -102,15 +146,19 @@ def destination_of(o: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]
         if z.get("default"):
             default = z
             continue
-        if _matches(place, list(z.get("cities") or []) + list(z.get("countries") or [])):
+        cities = list(z.get("cities") or [])
+        countries = list(z.get("countries") or [])
+        if _matches_country_field(o.get("country"), countries) or _matches(place, _expand_names(cities, countries)):
             return z
     # Sites carrières : le pays de la mission est souvent dans le titre
     # (« VIE - Ingénieur Electronicien - Inde », publiée au siège en France)
     if o.get("kind") != "businessfrance" and o.get("title"):
         in_title = _norm_words(o["title"])
         for z in profile.get("destinations") or []:
-            if not z.get("default") and _matches(in_title, list(z.get("cities") or []) + list(z.get("countries") or [])):
-                return z
+            if not z.get("default"):
+                names = _expand_names(list(z.get("cities") or []), list(z.get("countries") or []))
+                if _matches(in_title, names):
+                    return z
     # Pays inconnu (ex. site carrière sans localisation précise) : pas de malus
     if default and (o.get("country") or o.get("city")):
         return default
@@ -120,11 +168,15 @@ def destination_of(o: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]
 def excluded_place(o: dict[str, Any], profile: dict[str, Any]) -> bool:
     """Lieu exclu (countries_excluded / cities_excluded), sauf s'il est d'abord une destination précise
     (« Hong Kong, China » reste Hong Kong, mais « APAC - Shanghai » reste exclu)."""
-    names = list(profile.get("countries_excluded") or []) + list(profile.get("cities_excluded") or [])
-    if not names:
+    c_excl = list(profile.get("countries_excluded") or [])
+    v_excl = list(profile.get("cities_excluded") or [])
+    if not c_excl and not v_excl:
         return False
     if _specific_destination_matches(o, profile):
         return False
+    if _matches_country_field(o.get("country"), c_excl):
+        return True
+    names = _expand_names(v_excl, c_excl)
     if _matches(_place(o), names):
         return True
     if o.get("kind") != "businessfrance" and o.get("title"):
@@ -186,15 +238,21 @@ def score_offer(o: dict[str, Any], profile: dict[str, Any]) -> tuple[int, list[s
             score += pts
             why.append(f"+{pts} spécialité : {label}")
     else:
-        hits = [k for k in profile.get("domain_keywords") or [] if _has(k, title, t_fold)]
-        if hits:
+        dom_kws = profile.get("domain_keywords") or []
+        if not dom_kws and not families:
             in_domain = True
             score += 30
-            why.append("+30 métier visé (" + ", ".join(hits[:4]) + ")")
+            why.append("+30 tous métiers")
         else:
-            pts = int(profile.get("off_domain_points", 0))
-            score += pts
-            why.append(f"{pts:+d} métier non reconnu dans le titre")
+            hits = [k for k in dom_kws if _has(k, title, t_fold)]
+            if hits:
+                in_domain = True
+                score += 30
+                why.append("+30 métier visé (" + ", ".join(hits[:4]) + ")")
+            else:
+                pts = int(profile.get("off_domain_points", 0))
+                score += pts
+                why.append(f"{pts:+d} métier non reconnu dans le titre")
 
     # 2. Mots-clés
     pos, neg = 0, 0

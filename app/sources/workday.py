@@ -24,15 +24,22 @@ class WorkdaySource(Source):
 
     def __init__(self, name: str, cfg: dict[str, Any]):
         super().__init__(name, cfg)
-        u = urlparse(cfg["url"])
-        if "myworkdayjobs.com" not in u.netloc:
-            raise SourceError(f"{cfg['url']} n'est pas une URL myworkdayjobs.com")
-        self.host = u.netloc
-        self.tenant = cfg.get("tenant") or u.netloc.split(".")[0]
+        raw_url = str(cfg.get("url") or "").strip()
+        u = urlparse(raw_url)
+        host = (u.hostname or "").lower()
+        if (
+            u.scheme not in ("http", "https")
+            or u.username or u.password
+            or not host.endswith(".myworkdayjobs.com")
+            or host == ".myworkdayjobs.com"
+        ):
+            raise SourceError(f"{raw_url} n'est pas une URL myworkdayjobs.com valide")
+        self.host = host + (f":{u.port}" if u.port else "")
+        self.tenant = str(cfg.get("tenant") or host.split(".")[0])
         parts = [p for p in u.path.split("/") if p and not LOCALE_RE.match(p)]
         if not parts:
             raise SourceError("Nom du site Workday introuvable dans l'URL")
-        self.site = cfg.get("site") or parts[0]
+        self.site = str(cfg.get("site") or parts[0])
         self.api = f"https://{self.host}/wday/cxs/{self.tenant}/{self.site}"
         self.search_terms: list[str] = cfg.get("search", ["VIE", "V.I.E"])
 

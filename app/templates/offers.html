@@ -24,7 +24,8 @@
 <form id="f" method="get" action="/" hidden><input type="hidden" name="zone" value="{{ f.zone }}"></form>
 
 <nav class="zones" aria-label="Destinations">
-  {% if zones %}<a href="/?{{ qs(zone='asie', page='') }}" class="{{ 'on' if f.zone == 'asie' }}">Mes destinations <small>{{ zone_counts.values() | sum }}</small></a>{% endif %}
+  {% if worldwide %}<a href="/?{{ qs(zone='all', page='') }}" class="{{ 'on' if f.zone == 'all' }}">Monde entier <small>{{ total_all }}</small></a>
+  {% elif zones %}<a href="/?{{ qs(zone='targets', page='') }}" class="{{ 'on' if f.zone in ('targets', 'asie') }}">Mes destinations <small>{{ zone_counts.values() | sum }}</small></a>{% endif %}
   {% for z in zones %}<a href="/?{{ qs(zone=z, page='') }}" class="{{ 'on' if f.zone == z }}" title="{{ z }}">{{ zone_short(z) }} <small>{{ zone_counts.get(z, 0) }}</small></a>{% endfor %}
 </nav>
 
@@ -73,8 +74,9 @@
   <div class="empty">
     {% if not scan.last_ok and scan.running %}Premier scan en cours… les offres arrivent dans quelques minutes.
     {% elif f.q %}
-      Aucune offre ne contient « {{ f.q }} »{% if f.zone == 'asie' %} dans tes destinations{% elif f.zone != 'all' %} dans {{ f.zone }}{% endif %}.
-      {% if f.zone not in ('asie', 'all') %}<br><a href="/?{{ qs(zone='asie', page='') }}">Chercher dans toutes tes destinations</a>
+      Aucune offre ne contient « {{ f.q }} »{% if f.zone in ('targets', 'asie') %} dans tes destinations{% elif f.zone != 'all' %} dans {{ f.zone }}{% endif %}.
+      {% if worldwide and f.zone != 'all' %}<br><a href="/?{{ qs(zone='all', page='') }}">Chercher dans le monde entier</a>
+      {% elif not worldwide and f.zone not in ('targets', 'asie', 'all') %}<br><a href="/?{{ qs(zone='targets', page='') }}">Chercher dans toutes tes destinations</a>
       {% elif explicit_min and min_score %}<br><a href="/?{{ qs(min='0', page='') }}">Chercher dans toutes les notes</a>{% endif %}
     {% else %}
       Aucune offre avec ces filtres.{% if active %} <a href="/?zone={{ f.zone }}&min=0">Retirer les filtres</a>{% endif %}

@@ -5,13 +5,16 @@ Endpoint officiel :
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import httpx
 
-from .base import Source, clean, looks_like_vie, request_json, strip_html
+from ..pay import iso_country
+from .base import Source, SourceError, clean, looks_like_vie, request_json, strip_html
 
 API = "https://boards-api.greenhouse.io/v1/boards/{board}/jobs"
+SLUG_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
 
 
 def _split_location(name: str | None) -> tuple[str | None, str | None]:
@@ -20,16 +23,23 @@ def _split_location(name: str | None) -> tuple[str | None, str | None]:
         return None, None
     parts = [clean(p) for p in s.split(",") if clean(p)]
     if len(parts) >= 2:
-        return parts[0], parts[-1]
+        country = iso_country(parts[-1]) if len(parts[-1]) <= 3 else parts[-1]
+        return parts[0], country
     return s, None
 
 
 class GreenhouseSource(Source):
     kind = "greenhouse"
 
+    def __init__(self, name: str, cfg: dict[str, Any]):
+        super().__init__(name, cfg)
+        board = str(cfg.get("board") or "").strip()
+        if not board or ".." in board or not SLUG_RE.match(board):
+            raise SourceError(f"Identifiant Greenhouse invalide : {board!r}")
+        self.board = board
+
     async def fetch(self, client: httpx.AsyncClient) -> list[dict[str, Any]]:
-        board = self.cfg["board"]
-        data = await request_json(client, "GET", API.format(board=board), params={"content": "true"})
+        data = await request_json(client, "GET", API.format(board=self.board), params={"content": "true"})
         jobs = (data or {}).get("jobs") or []
         out: list[dict[str, Any]] = []
         for j in jobs:

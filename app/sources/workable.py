@@ -6,22 +6,31 @@ Endpoint officiel :
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any
 
 import httpx
 
 from ..pay import iso_country
-from .base import Source, clean, looks_like_vie, request_json
+from .base import Source, SourceError, clean, looks_like_vie, request_json
 
 API = "https://apply.workable.com/api/v3/accounts/{account}/jobs"
+SLUG_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
 
 
 class WorkableSource(Source):
     kind = "workable"
     max_pages = 15
 
+    def __init__(self, name: str, cfg: dict[str, Any]):
+        super().__init__(name, cfg)
+        account = str(cfg.get("account") or "").strip()
+        if not account or ".." in account or not SLUG_RE.match(account):
+            raise SourceError(f"Identifiant Workable invalide : {account!r}")
+        self.account = account
+
     async def fetch(self, client: httpx.AsyncClient) -> list[dict[str, Any]]:
-        account = self.cfg["account"]
+        account = self.account
         seen: dict[str, dict[str, Any]] = {}
         token: str | None = None
         for _ in range(self.max_pages):

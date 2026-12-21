@@ -152,15 +152,18 @@ def representative(group: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 # ── Assemblage ─────────────────────────────────────────────────
-def build(rows: list[dict[str, Any]], *, q: str = "", zone: str = "", sort: str = "score",
-          places: set[str] | None = None) -> tuple[list[dict[str, Any]], dict[str, int]]:
-    """Lignes filtrées par SQLite → (offres à afficher, compte par zone avant le filtre de zone)."""
+def build_with_total(rows: list[dict[str, Any]], *, q: str = "", zone: str = "", sort: str = "score",
+                     places: set[str] | None = None) -> tuple[list[dict[str, Any]], dict[str, int], int]:
+    """Lignes filtrées par SQLite → (offres à afficher, compte par zone, total avant filtre de zone)."""
     terms = parse_query(q)
     if terms:
         rows = [r for r in rows if matches(r, terms)]
     shown = [representative(g) for g in group_rows(rows, places or place_words())]
+    total_all = len(shown)
     zones = Counter(o["zone"] for o in shown if o.get("zone"))
-    if zone and zone not in ("all", "asie"):
+    if zone in ("targets", "asie"):
+        shown = [o for o in shown if o.get("zone")]
+    elif zone and zone != "all":
         shown = [o for o in shown if o.get("zone") == zone]
     if sort == "recent":
         shown.sort(key=lambda o: o.get("score") or 0, reverse=True)
@@ -170,4 +173,11 @@ def build(rows: list[dict[str, Any]], *, q: str = "", zone: str = "", sort: str 
     else:
         shown.sort(key=lambda o: o.get("first_seen") or "", reverse=True)
         shown.sort(key=lambda o: o.get("score") or 0, reverse=True)
-    return shown, dict(zones)
+    return shown, dict(zones), total_all
+
+
+def build(rows: list[dict[str, Any]], *, q: str = "", zone: str = "", sort: str = "score",
+          places: set[str] | None = None) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Lignes filtrées par SQLite → (offres à afficher, compte par zone avant le filtre de zone)."""
+    shown, zones, _ = build_with_total(rows, q=q, zone=zone, sort=sort, places=places)
+    return shown, zones

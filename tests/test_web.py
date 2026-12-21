@@ -157,3 +157,177 @@ def test_securite_web_notes_et_sources(settings, monkeypatch):
                       follow_redirects=False)
         assert r_st.status_code == 303 and r_st.headers["location"] == "/offre/Business%20France%3A1"
         assert c.post("/offre/inconnue/status", data={"csrf": tok, "status": "saved"}).status_code == 404
+
+
+def test_setup_wizard_and_settings_hot_reload(settings, monkeypatch):
+    monkeypatch.delenv("SECRET_KEY", raising=False)
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    monkeypatch.delenv("TELEGRAM_CHAT_ID", raising=False)
+    monkeypatch.delenv("PUBLIC_URL", raising=False)
+    import app.main as m
+    m = importlib.reload(m)
+
+    async def noop(*a, **k):
+        return []
+    monkeypatch.setattr(m.runner, "scan_all", noop)
+
+    # SECRET_KEY auto-généré et persisté en BDD sans .env
+    assert m.settings.secret_key and m.db.get_setting("secret_key") == m.settings.secret_key
+
+    with TestClient(m.app) as c:
+        # Base neuve vide → / redirige vers /setup ; /setup part d'un état neutre (pas le profil Asie/Tech)
+        r = c.get("/", follow_redirects=False)
+        assert r.status_code == 303 and r.headers["location"] == "/setup"
+
+        setup = c.get("/setup")
+        assert setup.status_code == 200 and "Bienvenue sur VIE Watch" in setup.text
+        assert 'value="tech_data_ia" checked' not in setup.text
+        assert 'value="cci_apac" checked' not in setup.text
+        assert 'value="Chine' not in setup.text
+        assert 'class="top-refresh"' not in setup.text
+        tok = csrf_of(setup.text)
+
+        # Soumission de /setup avec heure invalide → refusée avant d'écrire en BDD
+        c.post("/setup", data={"csrf": tok, "digest_time": "99:99"}, follow_redirects=False)
+        assert m.needs_setup() is True
+
+        # Soumission de /setup : Finance en Europe + monde entier + sans Telegram (ne doit pas bloquer .env ensuite)
+        r_post = c.post("/setup", data={
+            "csrf": tok,
+            "domains": ["finance_audit"],
+            "region_west_europe": "priority",
+            "worldwide": "1",
+            "source_packs": ["core", "banque_finance"],
+            "alert_mode": "balanced",
+            "duration_min": "12",
+            "duration_max": "24",
+            "scan_interval_minutes": "45",
+            "digest_time": "09:15",
+            "telegram_token": "",
+            "telegram_chat_id": "",
+            "public_url": "",
+        }, follow_redirects=False)
+        assert r_post.status_code == 303 and r_post.headers["location"] == "/"
+        assert m.db.get_setting("telegram") is None  # pas d'écrasement silencieux d'un futur .env
+
+        # En mode monde entier : une offre à Tokyo apparaît bien sur / avec la puce « Monde entier »
+        src = BusinessFranceSource("Business France", {})
+        for i, title, country, city in [
+            (1, "VIE FINANCIAL ANALYST", "ALLEMAGNE", "BERLIN"),
+            (2, "VIE FINANCIAL CONTROLLER", "JAPAN", "TOKYO"),
+        ]:
+            o = src.normalize_card(bf_card(i, title, country=country, city=city))
+            m.db.upsert_offer(o, *score_offer(o, m.settings.profile))
+
+        home = c.get("/", follow_redirects=False)
+        assert home.status_code == 200 and "Monde entier" in home.text and "Europe Ouest" in home.text
+        assert "FINANCIAL ANALYST" in home.text and "FINANCIAL CONTROLLER" in home.text
+        assert m.settings.scan_interval_minutes == 45
+        assert m.settings.digest_time == (9, 15)
+        assert any(s["name"] == "Société Générale" for s in m.settings.sources)
+        assert not any(s["name"] == "CCI France Singapour" for s in m.settings.sources)
+
+        # Ajout de Telegram dans /reglages : token jamais réaffiché, conservé si champ vide
+        reg = c.get("/reglages")
+        assert reg.status_code == 200 and 'class="import-form"' in reg.text and 'class="note"' not in reg.text
+        tok2 = csrf_of(reg.text)
+        c.post("/reglages", data={
+            "csrf": tok2,
+            "domains": ["finance_audit"],
+            "region_west_europe": "priority",
+            "source_packs": ["core"],
+            "alert_mode": "strict",
+            "digest_time": "08:00",
+            "telegram_token": "123456:SUPERSECRETTOKEN",
+            "telegram_chat_id": "424242",
+            "public_url": "https://vie.example.test",
+        }, follow_redirects=False)
+        assert m.runner.tg.token == "123456:SUPERSECRETTOKEN"
+        assert m.runner.tg.chat_id == "424242"
+
+        reg2 = c.get("/reglages")
+        assert "123456:SUPERSECRETTOKEN" not in reg2.text and "Déjà configuré" in reg2.text
+        c.post("/reglages", data={
+            "csrf": tok2,
+            "domains": ["finance_audit"],
+            "region_west_europe": "priority",
+            "source_packs": ["core"],
+            "alert_mode": "strict",
+            "digest_time": "08:00",
+            "telegram_token": "",
+            "telegram_chat_id": "424242",
+            "public_url": "https://vie.example.test",
+        }, follow_redirects=False)
+        assert m.runner.tg.token == "123456:SUPERSECRETTOKEN"
+        assert m.settings.instant_threshold == 75
+
+
+def test_telegram_detect_custom_sources_and_yaml_io(settings, monkeypatch):
+    import httpx
+    m = make_app(settings, monkeypatch)
+    m.runner.tg.transport = httpx.MockTransport(
+        lambda req: httpx.Response(200, json={
+            "ok": True,
+            "result": [{"message": {"chat": {"id": 777888, "first_name": "Lucas"}}}],
+        })
+    )
+    with TestClient(m.app) as c:
+        reg = c.get("/reglages")
+        tok = csrf_of(reg.text)
+
+        # Auto-détection Telegram (CSRF + validation format + erreurs explicites)
+        assert c.post("/api/telegram-detect", json={"token": "123:ABC"}).status_code == 403
+        det = c.post("/api/telegram-detect", json={"token": "123:ABC"}, headers={"X-CSRF": tok})
+        assert det.status_code == 200 and det.json() == {"ok": True, "chats": [{"id": "777888", "name": "Lucas"}]}
+        bad_tok = c.post("/api/telegram-detect", json={"token": "123:ABC/deleteWebhook#"}, headers={"X-CSRF": tok})
+        assert bad_tok.status_code == 400 and bad_tok.json()["ok"] is False
+
+        # Ajout & suppression dynamique d'une source entreprise + Workday every_hours=24
+        r_add = c.post("/reglages/source", data={
+            "csrf": tok, "name": "Datadog", "kind": "greenhouse", "target": "datadog",
+        }, follow_redirects=False)
+        assert r_add.status_code == 303
+        assert any(s["name"] == "Datadog" and s["board"] == "datadog" for s in m.settings.sources)
+
+        c.post("/reglages/source", data={
+            "csrf": tok, "name": "SafranWD", "kind": "workday",
+            "target": "https://safran.wd3.myworkdayjobs.com/Safran",
+        }, follow_redirects=False)
+        assert any(s["name"] == "SafranWD" and s.get("every_hours") == 24 for s in m.settings.sources)
+
+        # SSRF, URL invalide, CSS invalide, path traversal refusés
+        for name, kind, target, sel in [
+            ("EvilJS", "workday", "javascript:alert(1)", ""),
+            ("EvilSSRF", "html", "http://127.0.0.1:8000/reglages", "a"),
+            ("EvilWD", "workday", "https://myworkdayjobs.com.evil.com/Careers", ""),
+            ("EvilCSS", "html", "https://example.com/jobs", "div[unclosed"),
+            ("EvilSlug", "greenhouse", "../../../etc", ""),
+        ]:
+            c.post("/reglages/source", data={
+                "csrf": tok, "name": name, "kind": kind, "target": target, "item_selector": sel,
+            }, follow_redirects=False)
+            assert not any(s["name"] == name for s in m.settings.sources)
+
+        # Impossible de supprimer une source intégrée (Business France) via /reglages/source/delete
+        c.post("/reglages/source/delete", data={"csrf": tok, "name": "Business France"}, follow_redirects=False)
+        assert any(s["name"] == "Business France" for s in m.settings.sources)
+
+        c.post("/reglages/source/delete", data={"csrf": tok, "name": "Datadog"}, follow_redirects=False)
+        assert not any(s["name"] == "Datadog" for s in m.settings.sources)
+
+        # Import YAML invalide rejeté AVANT d'écrire en BDD (l'appli reste 200 partout)
+        for bad_yaml in [
+            "digest_time: 99:99\nprofile: {}\nsources: []\n",
+            "profile: {}\nsources:\n  - type: html\n",
+            "profile:\n  keywords:\n    python: high\nsources: []\n",
+        ]:
+            c.post("/reglages/import", data={"csrf": tok, "yaml_text": bad_yaml}, follow_redirects=False)
+            assert c.get("/").status_code == 200 and c.get("/sources").status_code == 200 and c.get("/reglages").status_code == 200
+
+        # Export YAML sans secret ni needs_setup, puis import YAML valide
+        exp = c.get("/reglages/export")
+        assert exp.status_code == 200 and "needs_setup" not in exp.text and "profile:" in exp.text
+        r_imp = c.post("/reglages/import", data={"csrf": tok, "yaml_text": exp.text}, follow_redirects=False)
+        assert r_imp.status_code == 303 and m.db.get_setting("setup_done") is True
+
+

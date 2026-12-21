@@ -58,6 +58,14 @@ class Runner:
         self.last_new = 0                          # nouvelles offres trouvées par le dernier scan
         self.transport: httpx.AsyncBaseTransport | None = None  # remplacé dans les tests
 
+    def reload_config(self) -> int:
+        """Recharge à chaud la config et Telegram depuis SQLite, puis recalcule les scores."""
+        self.s.apply_db(self.db)
+        self.tg.token = self.s.telegram_token
+        self.tg.chat_id = self.s.telegram_chat_id
+        self.db.place_words = place_words(self.s.profile)
+        return self.rescore_all()
+
     def plan(self) -> dict[str, Any]:
         """Sources qu'un scan lancé maintenant lirait, et sources espacées qui attendent leur tour."""
         last = {r["source"]: r["started_at"] for r in self.db.last_runs()}
@@ -140,7 +148,8 @@ class Runner:
             return 0
         rows = self.db.missing_details(name, limit, pay=getattr(src, "detail_gives_pay", False),
                                        company=getattr(src, "detail_gives_company", False),
-                                       duration=getattr(src, "detail_gives_duration", False))
+                                       duration=getattr(src, "detail_gives_duration", False),
+                                       all_zones=self.s.worldwide)
         if not rows:
             return 0
         details = await src.details_for(client, [dict(r) for r in rows])
@@ -201,7 +210,7 @@ class Runner:
                 self.current_source = None
 
     async def _welcome(self, results: list[dict[str, Any]]) -> None:
-        top, _ = self.db.search(min_score=self.s.instant_threshold, zone='asie' if self.s.alert_zones_only else '', limit=5)
+        top, _ = self.db.search(min_score=self.s.instant_threshold, zone="targets" if self.s.alert_zones_only else "", limit=5)
         n = sum(r.get("fetched", 0) for r in results)
         self.db.mark_all_seen()
         header = (f"👋 <b>VIE Watch est en route</b>\n{n} offres indexées. "

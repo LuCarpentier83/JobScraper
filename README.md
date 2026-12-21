@@ -1,64 +1,59 @@
 # VIE Watch
 
-Ta veille VIE perso, réglée pour : **logiciel (y compris proche du matériel), embarqué, IA, robotique côté code et data**, à **Singapour ou Bangkok** en priorité, puis Japon / Corée / Taïwan / Hong Kong, puis le reste de l'Asie du Sud-Est, puis l'Australie et la Nouvelle-Zélande. Tout le reste (Europe, Amériques, Moyen-Orient, Afrique, Chine, Inde) est exclu.
+Ta veille **VIE** personnelle et configurable (1 installation = 1 personne), pour **n'importe quel métier** (Tech/Data/IA, Finance/Audit, Business/Sales, Marketing/Produit, Industrie/Ingénierie, Supply Chain, Conseil, RH/Juridique…) et **n'importe quelle région du monde**.
 
-Toutes les 30 minutes, l'appli récupère les offres de **Business France**, de l'agrégateur **iAgora** (qui reprend aussi des VIE publiées sur les sites des entreprises), de **sites carrières** (Société Générale, Thales, ALTEN, Egis, VusionGroup, Ubisoft, Eurofins, Sopra Steria, Veolia, Coface, Dataiku, Mirakl, Algolia, Shift Technology, Exotec, Pasqal ; et Airbus, Air Liquide, Amadeus une fois par jour car Workday freine les robots) ainsi que des **chambres de commerce françaises** en Asie-Pacifique (Singapour, Thaïlande, Vietnam, Corée, Australie, Nouvelle-Zélande). Elle note chaque offre de 0 à 100 et :
+Au premier lancement, un **assistant de configuration** (`/setup`) te permet de choisir en une minute :
+- tes **domaines métier**, mots-clés bonus/à éviter et durée souhaitée ;
+- tes **destinations** dans le monde (prioritaires, souhaitées, acceptables, ou monde entier) ;
+- tes **packs de sources** (Business France, iAgora, banques, industrie/énergie, tech/scale-ups, CCI Asie-Pacifique) + tes propres entreprises ajoutées dynamiquement ;
+- tes **alertes Telegram** directement depuis l'interface web (token + détection automatique du Chat ID en 1 clic).
 
-- t'envoie une **alerte Telegram immédiate** quand une nouvelle offre dans tes destinations atteint 60/100 (en pratique : ton métier, dans une de tes zones) ;
-- t'envoie un **résumé chaque matin à 8 h** avec les nouvelles offres de tes destinations à 50/100 ou plus ;
-- te donne une **interface web sans connexion** (voir « Qui peut y accéder » plus bas), qui s'ouvre sur tes destinations (puces par zone), avec filtres combinables (recherche plein texte disponible par lien direct `/?q=…`), un bouton Actualiser, un onglet Suivi (favoris et candidatures datées), « masquer » (avec annulation) et des notes. Une offre publiée par plusieurs sources n'apparaît qu'une fois.
+Tout est stocké en base SQLite (presets + configuration active) et appliqué **à chaud sans redémarrer Docker**.
 
-Les offres situées ailleurs sont notées 0 : jamais sur Telegram, visibles seulement par le lien direct `/?zone=all&min=0`.
+- **Alerte Telegram immédiate** quand une nouvelle offre dans tes destinations atteint ton seuil ;
+- **Résumé quotidien** à l'heure de ton choix ;
+- **Interface web** avec onglets Offres, Suivi (favoris et candidatures datées), Sources et **Réglages**, filtres combinables, déduplication inter-sources et notes.
 
-> Au premier lancement, les offres déjà en ligne sont indexées sans alerte : tu reçois un seul message de bienvenue avec le top actuel. Ensuite, seules les nouvelles offres déclenchent une alerte.
+> Au premier lancement, les offres déjà en ligne sont indexées sans spammer : tu reçois un seul message de bienvenue avec le top actuel. Ensuite, seules les nouvelles offres déclenchent une alerte.
 
 ---
 
-## 1. Sur ton Mac
+## 1. Démarrage rapide (2 minutes, aucun `.env` requis)
 
-1. Installe **Docker Desktop** pour Mac : <https://www.docker.com/products/docker-desktop/>. Choisis « Apple Silicon » si ton Mac a une puce M1/M2/M3/M4, sinon « Intel ». OrbStack (<https://orbstack.dev>) marche aussi et consomme moins.
-2. Dans Docker Desktop › *Settings* › *General*, coche **Start Docker Desktop when you sign in to your computer**.
-3. **Empêche la mise en veille** : un Mac qui dort ne scanne plus.
-   - Le plus simple, dans le Terminal (une seule fois) :
-     ```bash
-     sudo pmset -c sleep 0          # jamais de veille quand il est sur secteur
-     sudo pmset -c displaysleep 10  # l'écran peut s'éteindre au bout de 10 min, aucun souci
-     ```
-   - Ou par les menus : *Réglages Système › Batterie › Options…* → active **« Empêcher la suspension d'activité automatique sur l'adaptateur secteur lorsque l'écran est éteint »** (sur un Mac de bureau : *Réglages Système › Économiseur d'énergie*).
-   - ⚠️ Sur un MacBook, **écran fermé = veille**, quels que soient les réglages, sauf si un écran externe est branché. Laisse-le ouvert (écran éteint) et branché au secteur.
-4. Décompresse `vie-watch` (par exemple dans ton dossier Documents), puis ouvre le Terminal dans ce dossier : `cd ~/Documents/vie-watch`.
-
-Après un redémarrage, il suffit de rouvrir ta session : Docker redémarre tout seul, puis l'appli.
-
-## 2. Installation (10 minutes)
+Prérequis : **Docker Desktop** (Windows/Mac), **OrbStack** (Mac) ou **Docker Engine** avec Docker Compose ≥ v2.24 (Linux).
 
 ```bash
-# 1. Dans le dossier vie-watch :
-cp .env.example .env
-
-# 2. Créer ta clé secrète (elle protège les formulaires)
-docker compose run --rm app python -m app.cli secret          # copie la ligne dans .env
-```
-
-### Telegram (2 minutes)
-Tu ne donnes **ni ton compte ni ton numéro** : tu crées un petit bot à toi, et l'appli l'utilise pour t'écrire. Ce bot ne voit pas tes conversations. Il peut seulement t'envoyer des messages, et seulement parce que tu lui as écrit en premier.
-
-1. Dans Telegram, écris à **@BotFather** (le bot officiel, avec le badge bleu) → `/newbot` → choisis un nom (ex. « Mon VIE Watch ») puis un identifiant qui finit par `bot`.
-2. BotFather te donne un **jeton** du genre `123456789:AAF…`. Colle-le dans `TELEGRAM_BOT_TOKEN` (fichier `.env`). Garde-le secret : c'est la clé du bot.
-3. Ouvre ton nouveau bot et envoie-lui `/start`.
-3. Récupère ton identifiant :
-   ```bash
-   docker compose run --rm app python -m app.cli telegram-chat-id
-   ```
-   Copie la ligne `TELEGRAM_CHAT_ID=…` dans `.env`. C'est juste un numéro qui identifie ta conversation avec le bot.
-
-### Lancer et activer le démarrage automatique
-```bash
+git clone https://github.com/LuCarpentier83/vie-watch.git
+cd vie-watch
 docker compose up -d --build
-docker compose logs -f        # pour voir le premier scan (Ctrl+C pour quitter)
 ```
-L'interface est sur <http://localhost:8000> depuis le Mac. Dans l'onglet **Sources**, clique sur **Tester Telegram**.
 
+Ouvre ensuite **<http://localhost:8000>** :
+1. L'assistant **`/setup`** s'affiche automatiquement.
+2. Choisis ton métier, tes destinations, tes packs de sources et (optionnel) ton bot Telegram.
+3. Clique sur **Enregistrer et lancer le premier scan** (tu peux suivre les journaux avec `docker compose logs -f`).
+
+*(Sur une installation existante qui contient déjà des offres, rien ne change : l'appli garde ton profil et tu peux ajuster tes réglages à tout moment dans l'onglet **Réglages**.)*
+
+---
+
+## 2. Telegram & démarrage automatique
+
+### Configurer Telegram dans l'interface (2 minutes, optionnel)
+Tu ne donnes **ni ton compte ni ton numéro** : tu crées un petit bot à toi qui ne peut que t'envoyer des messages.
+
+1. Sur Telegram, écris à **@BotFather** → `/newbot` → choisis un nom puis un identifiant qui finit par `bot`.
+2. Copie le **token** (`123456789:AAF…`), ouvre ton bot et envoie-lui `/start`.
+3. Dans VIE Watch (**Réglages** ou **`/setup`**), colle le token et clique sur **Détecter mon Chat ID** → **Enregistrer** → **Tester Telegram**.
+
+### Empêcher la mise en veille (Mac)
+Un ordinateur en veille ne scanne plus. Sur Mac (une seule fois dans le Terminal) :
+```bash
+sudo pmset -c sleep 0          # jamais de veille sur secteur
+sudo pmset -c displaysleep 10  # l'écran peut s'éteindre au bout de 10 min
+```
+
+### Activer le démarrage automatique au boot
 Pour que **Docker et VIE Watch démarrent tout seuls dès que l'ordi s'allume** (sans jamais relancer `docker compose` à la main) :
 - **Sur Windows (Planificateur de tâches, PowerShell)** :
   ```powershell
@@ -84,7 +79,7 @@ L'appli redémarre aussi toute seule si le conteneur plante (`restart: unless-st
 ## 3. Y accéder depuis partout
 
 **Option A : Tailscale (recommandée, gratuite, aucun réglage de box).**
-Installe Tailscale sur le Mac (<https://tailscale.com/download>) et sur ton téléphone, avec le même compte. Expose ensuite le port local via `tailscale serve 8000` (HTTPS automatique uniquement sur ton réseau Tailscale), ou mets `BIND_HOST=100.x.y.z` (ton IP Tailscale) dans `.env` pour y accéder à `http://100.x.y.z:8000`. Mets cette adresse dans `PUBLIC_URL` pour que les liens Telegram y mènent.
+Installe Tailscale sur ta machine (<https://tailscale.com/download>) et sur ton téléphone, avec le même compte. Expose ensuite le port local via `tailscale serve 8000` (HTTPS automatique uniquement sur ton réseau Tailscale), ou mets `BIND_HOST=100.x.y.z` (ton IP Tailscale) dans `.env` pour y accéder à `http://100.x.y.z:8000`. Renseigne cette adresse dans **Lien public** (onglet **Réglages**, ou `PUBLIC_URL` dans `.env`) pour que les liens Telegram y mènent.
 
 **Option B : Cloudflare Tunnel** si tu as un nom de domaine chez Cloudflare. Tu obtiens une vraie adresse `https://vie.tondomaine.fr` sans ouvrir de port. Dans `.env`, mets `COOKIE_SECURE=true`.
 
@@ -103,34 +98,22 @@ L'interface n'a **pas de connexion** : quiconque l'atteint peut lire tes offres 
 
 ---
 
-## 4. Ajuster ton profil : `config.yaml`
+## 4. Ajuster ton profil et tes sources
 
-Tout se règle là, puis `docker compose restart`. Les scores sont recalculés au démarrage.
-
-- `destinations` : les zones et leurs points (Singapour/Bangkok +30, Japon/Corée/Taïwan/Hong Kong +22, Asie du Sud-Est +15, Australie/N.-Zélande +5). La zone « Ailleurs » a `exclude: true` : note 0. Retire cette ligne et mets un malus (ex. `points: -25`) pour revoir le reste du monde. Tu peux en ajouter ou les réordonner. Toutes les zones sauf « default » comptent comme « tes destinations ».
-- `countries_excluded` / `cities_excluded` : lieux notés 0 (Chine, Inde), visibles seulement avec « Toutes les notes ». Une offre qui correspond d'abord à une destination n'est jamais exclue (« Hong Kong, China » reste Hong Kong).
-- `alerts.digest_min_score` : seuil du résumé du matin. `alerts.elsewhere_digest_min_score` (null) : seuil pour les offres d'ailleurs, si tu les réautorises.
-- `duration_min` / `duration_max` : plage de durée souhaitée (12 à 24 mois) ; en dehors, −10.
-- `domain_keywords` : les mots du titre qui font reconnaître « ton domaine » (+30), pour Business France comme pour les sites carrières.
-- `off_domain_points` (−30) : malus quand le titre ne contient aucun de ces mots. Si une offre de ton métier passe sous le radar, ajoute le mot qui manque dans `domain_keywords`.
-- `domain_families` / `domain_specializations` / `specialization_bonus` : les catégories Business France ; inutilisées tant que le site ne fournit pas les spécialités (lecture des pages publiques).
-- `specialization_bonus` et `keywords` : ce qui fait monter la note (embarqué, IA, C++, computer vision…) ou baisser (test/validation, conseil, technico-commercial, ERP, support…). Les sigles en majuscules (IA, AI, SAP) ne comptent que comme mots entiers : « MEDIA » ne déclenche pas « IA ».
-- `alerts.instant_threshold` : le seuil d'alerte immédiate (dans tes destinations seulement). Monte-le si tu reçois trop d'alertes, baisse-le si tu n'en reçois pas assez.
+Tout se règle directement depuis l'onglet **Réglages** (`/reglages`) :
+- **Domaines métier, mots-clés et durée** : choisis un ou plusieurs presets (ou laisse vide pour suivre tous les métiers), ajoute des mots-clés bonus/à éviter et ajuste ta durée (6 à 24 mois).
+- **Destinations** : règle la priorité de chaque région dans le monde (+30 / +20 / +10), ajoute tes villes prioritaires ou active **Suivre le monde entier**.
+- **Sources dynamiques** : active/désactive des packs ou ajoute tes propres entreprises (`SmartRecruiters`, `Greenhouse`, `Workable`, `Workday`, `Phenom`, `HTML`).
+- **Effet immédiat** : tout est enregistré dans SQLite (`data/vie.db`), les scrapers actifs, les alertes Telegram, le planificateur et les scores sont recalculés à chaud **sans redémarrer Docker**.
 
 Chaque offre affiche le détail de sa note (« Pourquoi 82/100 ? »), ce qui permet de voir quoi ajuster.
 
-### Ajouter une entreprise
-Si sa page carrières est sur **Workday** (adresse en `….myworkdayjobs.com/…`) :
-```yaml
-  - name: NomEntreprise
-    type: workday
-    url: https://xxx.wd3.myworkdayjobs.com/NomDuSite
-```
-Ensuite, vérifie que ça marche :
+### Export / Import `config.yaml` (mode avancé)
+Une fois un profil enregistré via `/setup` ou `/reglages`, la configuration stockée en base SQLite prend le pas sur le fichier `config.yaml` du dépôt (qui sert de repli initial). Pour sauvegarder ou éditer manuellement ta config au format YAML, utilise la section **Avancé** en bas de **Réglages** (**Télécharger config.yaml** / **Importer ce YAML**). Tu peux aussi tester une source en ligne de commande :
 ```bash
 docker compose exec app python -m app.cli test-source "NomEntreprise"
 ```
-Les types `smartrecruiters` et `html` (page quelconque + sélecteurs CSS) sont aussi disponibles : des exemples se trouvent en commentaire dans `config.yaml`. Seules les annonces dont le titre mentionne VIE ou V.I.E sont gardées.
+Seules les annonces dont le titre mentionne VIE ou V.I.E sont gardées sur les sites carrières.
 
 ---
 

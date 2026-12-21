@@ -18,7 +18,10 @@ import httpx
 
 def _settings():
     from .config import load_settings
-    return load_settings()
+    from .db import DB
+    s = load_settings()
+    s.apply_db(DB(s.db_path))
+    return s
 
 
 def cmd_secret() -> None:
@@ -28,18 +31,16 @@ def cmd_secret() -> None:
 def cmd_telegram_chat_id() -> None:
     s = _settings()
     if not s.telegram_token:
-        sys.exit("Renseigne d'abord TELEGRAM_BOT_TOKEN dans .env, puis envoie un message à ton bot.")
-    r = httpx.get(f"https://api.telegram.org/bot{s.telegram_token}/getUpdates", timeout=20).json()
-    chats = {}
-    for u in r.get("result", []):
-        msg = u.get("message") or u.get("channel_post") or {}
-        chat = msg.get("chat") or {}
-        if chat:
-            chats[chat["id"]] = chat.get("username") or chat.get("title") or chat.get("first_name")
+        sys.exit("Renseigne d'abord le token Telegram dans Réglages (ou TELEGRAM_BOT_TOKEN dans .env), puis envoie /start à ton bot.")
+    from .notify import detect_chat_ids
+    try:
+        chats = asyncio.run(detect_chat_ids(s.telegram_token))
+    except ValueError as e:
+        sys.exit(str(e))
     if not chats:
         sys.exit("Aucun message reçu. Ouvre ton bot dans Telegram, envoie-lui « /start », puis relance.")
-    for cid, name in chats.items():
-        print(f"TELEGRAM_CHAT_ID={cid}    # {name}")
+    for c in chats:
+        print(f"TELEGRAM_CHAT_ID={c['id']}    # {c['name']}")
 
 
 async def _test_source(name: str) -> None:
@@ -50,7 +51,8 @@ async def _test_source(name: str) -> None:
     s = _settings()
     cfg = next((c for c in s.sources if c.get("name", "").lower() == name.lower()), None)
     if not cfg:
-        sys.exit(f"Source « {name} » absente de config.yaml. Disponibles : " + ", ".join(c['name'] for c in s.sources))
+        avail = ", ".join(c.get("name", "?") for c in s.sources)
+        sys.exit(f"Source « {name} » absente de la configuration active (SQLite / config.yaml). Disponibles : {avail}")
     src = build_source(cfg)
     async with Runner(s, DB(s.db_path)).client() as client:
         offers = await src.fetch(client)

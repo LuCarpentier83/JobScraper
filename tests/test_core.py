@@ -741,3 +741,185 @@ def test_iagora_no_retry_on_404_and_phenom_html_edge_cases():
 
     offers = asyncio.run(run_html())
     assert len(offers) == 2 and len({o["uid"] for o in offers}) == 2
+
+
+# ── Généralisation : géographie mondiale, presets BDD, Telegram, rechargement à chaud ──
+def test_worldwide_geography_and_presets(tmp_path):
+    from app.pay import country_key, country_name, is_country
+    from app.presets import build_config, seed_presets
+    from app.sources.iagora import FLAGS
+
+    assert country_key("BR") == "BRESIL" and country_name("BR") == "Brésil"
+    assert country_key("AE") == "EMIRATS ARABES UNIS"
+    assert country_key("US") == "ETATS-UNIS" and country_key("GB") == "ROYAUME-UNI"
+    assert country_key("MA") == "MAROC" and not is_country("IT")
+    assert country_name("KW") == "Koweït" and country_name("EE") == "Estonie" and country_name("RU") == "Russie"
+    assert FLAGS.get("br") == "BRAZIL" and FLAGS.get("us") == "UNITED STATES" and FLAGS.get("de") == "GERMANY"
+    # Chaque code ISO possède un vrai nom français affiché
+    from app.pay import ISO_COUNTRIES, COUNTRY_NAMES
+    for code in ISO_COUNTRIES:
+        assert country_key(code) in COUNTRY_NAMES, f"{code} manque dans COUNTRY_NAMES"
+
+    db = DB(tmp_path / "presets.db")
+    seed_presets(db)
+    seed_presets(db)  # idempotent
+    assert len(db.list_presets("domain")) >= 8
+    assert len(db.list_presets("region")) >= 12
+    assert any(r["id"] == "china_india" for r in db.list_presets("region"))
+    assert len(db.list_presets("source_pack")) >= 5
+
+    # Profil Finance / Audit en Europe de l'Ouest & Amérique du Nord
+    fin_cfg = build_config(
+        db,
+        domains=["finance_audit"],
+        region_levels={"west_europe": "priority", "north_america": "wanted"},
+        extra_keywords=["M&A"],
+        avoid_keywords=["retail"],
+        priority_cities=["Singapour", "Londres"],
+        excluded_countries=["Russie"],
+        worldwide=False,
+        alert_mode="balanced",
+        source_packs=["core", "banque_finance"],
+    )
+    prof = fin_cfg["profile"]
+    fin_london = bf(bf_card(1, "VIE FINANCIAL ANALYST M&A", country="UK", city="London"))
+    fin_us = bf(bf_card(11, "VIE FINANCIAL ANALYST", country="US", city="Denver"))
+    fin_ru = bf(bf_card(12, "VIE FINANCIAL ANALYST", country="Russia", city="Moscow"))
+    dev_london = bf(bf_card(2, "VIE SOFTWARE ENGINEER PYTHON", country="ROYAUME-UNI", city="LONDRES"))
+    fin_sg = bf(bf_card(3, "VIE FINANCIAL CONTROLLER", country="SINGAPORE", city="Singapore"))
+    fin_jp = bf(bf_card(13, "VIE FINANCIAL CONTROLLER", country="JAPAN", city="Tokyo"))
+    assert score_offer(fin_london, prof)[0] >= 70 and zone_label(fin_london, prof) == "Villes prioritaires"
+    assert score_offer(fin_us, prof)[0] >= 70 and zone_label(fin_us, prof) == "Amérique du Nord"
+    assert score_offer(fin_ru, prof)[0] == 0              # Russie exclut Russia
+    assert score_offer(fin_sg, prof)[0] >= 70             # Singapour (ville prioritaire) matche Singapore
+    assert score_offer(dev_london, prof)[0] < 50          # hors métier finance
+    assert score_offer(fin_jp, prof)[0] == 0              # hors destinations choisies
+    src_names = {s["name"] for s in fin_cfg["sources"]}
+    assert {"Business France", "iAgora", "Société Générale", "Coface"} <= src_names
+    assert "CCI France Singapour" not in src_names
+
+    # Profil Marketing monde entier (aucun pays exclu, alertes instantanées actives hors zones)
+    mkt_cfg = build_config(
+        db,
+        domains=["marketing_product"],
+        region_levels={},
+        worldwide=True,
+        alert_mode="large",
+        source_packs=["core"],
+    )
+    assert mkt_cfg["alerts"]["only_destinations"] is False
+    mkt_br = bf(bf_card(4, "VIE BRAND MANAGER DIGITAL MARKETING", country="BRESIL", city="SAO PAULO"))
+    assert score_offer(mkt_br, mkt_cfg["profile"])[0] >= 60
+
+    # Mode « sans filtre métier » (0 domaine) : note +30 tous métiers → dépasse les seuils d'alerte
+    any_cfg = build_config(db, domains=[], region_levels={"west_europe": "priority"}, worldwide=True)
+    assert score_offer(bf(bf_card(5, "VIE CHARGE DE MISSION", country="ALLEMAGNE", city="BERLIN")), any_cfg["profile"])[0] >= 80
+    assert score_offer(bf(bf_card(6, "VIE CHARGE DE MISSION", country="JAPON", city="TOKYO")), any_cfg["profile"])[0] >= 60
+
+    # Fusion multi-domaines : conflits préfixe + accents résolus proprement
+    combo = build_config(db, domains=["tech_data_ia", "conseil_projet"], region_levels={"west_europe": "priority"})
+    assert combo["profile"]["keywords"].get("consulting", 0) >= 0
+    combo2 = build_config(db, domains=["finance_audit", "conseil_projet"], extra_keywords=["developpeur"],
+                          region_levels={"west_europe": "priority"})
+    assert "comptab" not in combo2["profile"]["keywords"]
+    assert "développeur" not in combo2["profile"]["keywords"]
+
+
+def test_detect_chat_ids_and_hot_reload(tmp_path):
+    from app.config import load_settings, parse_digest_time, validate_config
+    from app.notify import detect_chat_ids, safe_scrape_url
+    from app.presets import build_config, seed_presets
+    from app.sources import build_source
+
+    updates = {
+        "ok": True,
+        "result": [
+            {"message": {"chat": {"id": 999001, "first_name": "Camille", "username": "camille_vie"}}},
+            {"message": {"chat": {"id": 999001, "first_name": "Camille", "username": "camille_vie"}}},
+            {"message": {"chat": {"id": 999002, "title": "Groupe VIE"}}},
+        ],
+    }
+    chats = asyncio.run(detect_chat_ids(
+        "123:ABC",
+        transport=httpx.MockTransport(lambda req: httpx.Response(200, json=updates)),
+    ))
+    assert chats == [
+        {"id": "999001", "name": "camille_vie"},
+        {"id": "999002", "name": "Groupe VIE"},
+    ]
+
+    # Erreurs explicites & blocage injection de méthode Telegram
+    with pytest.raises(ValueError, match="Format"):
+        asyncio.run(detect_chat_ids("123:ABC/deleteWebhook#"))
+    with pytest.raises(ValueError, match="invalide"):
+        asyncio.run(detect_chat_ids("123:ABC", transport=httpx.MockTransport(lambda req: httpx.Response(401))))
+    with pytest.raises(ValueError, match="joindre"):
+        def fail_net(req):
+            raise httpx.ConnectError("down", request=req)
+        asyncio.run(detect_chat_ids("123:ABC", transport=httpx.MockTransport(fail_net)))
+
+    # Sécurité SSRF, Workday host spoofing et traversée de chemin ATS
+    assert safe_scrape_url("http://127.0.0.1:8000/reglages") is None
+    assert safe_scrape_url("http://169.254.169.254/latest/meta-data/") is None
+    assert safe_scrape_url("https://localhost/jobs") is None
+    assert safe_scrape_url("https://careers.example.com/jobs") == "https://careers.example.com/jobs"
+    for bad_src in [
+        {"name": "W1", "type": "workday", "url": "https://myworkdayjobs.com.evil.com/Careers"},
+        {"name": "W2", "type": "workday", "url": "https://myworkdayjobs.com@127.0.0.1/Careers"},
+        {"name": "S1", "type": "smartrecruiters", "company_id": "../../evil?x=1"},
+        {"name": "G1", "type": "greenhouse", "board": "../../../etc"},
+        {"name": "K1", "type": "workable", "account": "a/b"},
+        {"name": "H1", "type": "html", "url": "https://example.com/jobs", "item_selector": "div[unclosed"},
+    ]:
+        with pytest.raises(SourceError):
+            build_source(bad_src)
+
+    # Validation stricte de digest_time (incl. sexagésimal YAML 1.1) et validate_config
+    assert parse_digest_time("08:30") == (8, 30)
+    assert parse_digest_time(510) == (8, 30)
+    assert parse_digest_time("99:99") is None
+    cfg_ok, err = validate_config({"digest_time": 510, "profile": {}, "sources": [{"name": "BF", "type": "businessfrance"}]})
+    assert err is None and cfg_ok["digest_time"] == "08:30"
+    for bad_cfg in [
+        {"digest_time": "99:99", "profile": {}, "sources": []},
+        {"profile": {}, "sources": [{"type": "html"}]},
+        {"profile": {}, "sources": ["bad"]},
+        {"profile": {"keywords": {"python": "high"}}, "sources": []},
+        {"profile": {"destinations": [{}]}, "sources": []},
+    ]:
+        assert validate_config(bad_cfg)[1] is not None
+
+    # Rechargement à chaud des scrapers, de Telegram, du mode monde entier et des scores depuis SQLite
+    s = load_settings()
+    s.db_path = tmp_path / "reload.db"
+    db = DB(s.db_path)
+    seed_presets(db)
+    runner = Runner(s, db)
+    o = bf(bf_card(10, "VIE FINANCIAL CONTROLLER", country="ALLEMAGNE", city="FRANCFORT"))
+    db.upsert_offer(o, *score_offer(o, s.profile))
+    assert db.get_offer(o["uid"])["score"] == 0           # exclu dans le profil Asie/Tech par défaut
+
+    new_cfg = build_config(
+        db,
+        domains=["finance_audit"],
+        region_levels={"west_europe": "priority"},
+        worldwide=True,
+        source_packs=["core"],
+        custom_sources=[{"name": "Datadog", "type": "greenhouse", "board": "datadog", "enabled": True}],
+    )
+    db.set_setting("config", new_cfg)
+    db.set_setting("telegram", {"token": "555:NEW", "chat_id": "999001", "public_url": "https://vie.test"})
+    changed = runner.reload_config()
+    assert changed == 1
+    assert s.worldwide is True and s.alert_zones_only is False
+    assert db.get_offer(o["uid"])["score"] >= 70
+    assert runner.tg.token == "555:NEW" and runner.tg.chat_id == "999001"
+    assert any(src["name"] == "Datadog" for src in s.sources)
+    # En mode monde entier, les offres hors zones prioritaires sont aussi éligibles aux alertes/backfill/pays
+    o_jp = bf(bf_card(11, "VIE FINANCIAL ANALYST", country="JAPAN", city="TOKYO", excerpt="Court..."))
+    db.upsert_offer(o_jp, *score_offer(o_jp, s.profile))
+    assert any(r["uid"] == o_jp["uid"] for r in db.pending_instant(60, s.alert_zones_only))
+    assert any(r["uid"] == o_jp["uid"] for r in db.missing_details("Business France", 10, all_zones=s.worldwide))
+    assert "JAPON" in db.destination_countries(all_zones=s.worldwide)
+
+
