@@ -23,8 +23,8 @@ Tout est stocké en base SQLite (presets + configuration active) et appliqué **
 Prérequis : **Docker Desktop** (Windows/Mac), **OrbStack** (Mac) ou **Docker Engine** avec Docker Compose ≥ v2.24 (Linux).
 
 ```bash
-git clone https://github.com/LuCarpentier83/vie-watch.git
-cd vie-watch
+git clone https://github.com/LuCarpentier83/JobScraper.git
+cd JobScraper
 docker compose up -d --build
 ```
 
