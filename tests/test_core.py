@@ -770,7 +770,14 @@ def test_worldwide_geography_and_presets(tmp_path):
     assert len(regions) == 11
     assert any(r["id"] == "china_india" for r in regions)
     assert not any(r["id"] == "singapore_bangkok" for r in regions)
-    assert len(db.list_presets("source_pack")) >= 5
+    from app.sources import build_source
+    packs = db.list_presets("source_pack")
+    assert len(packs) >= 7
+    pack_ids = {p["id"] for p in packs}
+    assert {"auto_industrie", "sante_conso"} <= pack_ids
+    for p in packs:
+        for src_cfg in p["data"]["sources"]:
+            build_source(src_cfg)
 
     # Singapour et Bangkok sont inclus dans Asie du Sud-Est de façon générique + durée > 24 mois ou sans limite
     sea_cfg = build_config(db, domains=["tech_data_ia"], region_levels={"sea": "priority"},

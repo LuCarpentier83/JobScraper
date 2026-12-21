@@ -185,7 +185,7 @@ def test_setup_wizard_and_settings_hot_reload(settings, monkeypatch):
         assert 'class="domain-card' in setup.text and 'name="sub_domains"' in setup.text
         assert 'value="tech_ia_data"' in setup.text and 'value="tech_ia_data" checked' not in setup.text
         assert 'value="core" checked' in setup.text
-        for opt_pack in ("banque_finance", "industrie_energie", "tech_scaleups", "cci_apac"):
+        for opt_pack in ("banque_finance", "industrie_energie", "tech_scaleups", "auto_industrie", "sante_conso", "cci_apac"):
             assert f'value="{opt_pack}" checked' not in setup.text
         assert 'value="Chine' not in setup.text
         assert 'class="top-refresh"' not in setup.text
