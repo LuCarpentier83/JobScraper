@@ -183,7 +183,9 @@ def test_setup_wizard_and_settings_hot_reload(settings, monkeypatch):
         assert setup.status_code == 200 and "Bienvenue sur VIE Watch" in setup.text
         assert "Singapour / Bangkok" not in setup.text
         assert 'value="tech_data_ia" checked' not in setup.text
-        assert 'value="cci_apac" checked' not in setup.text
+        assert 'value="core" checked' in setup.text
+        for opt_pack in ("banque_finance", "industrie_energie", "tech_scaleups", "cci_apac"):
+            assert f'value="{opt_pack}" checked' not in setup.text
         assert 'value="Chine' not in setup.text
         assert 'class="top-refresh"' not in setup.text
         tok = csrf_of(setup.text)

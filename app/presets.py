@@ -12,17 +12,17 @@ from typing import Any
 
 ALERT_MODES: dict[str, dict[str, Any]] = {
     "large": {
-        "label": "Large (beaucoup d'alertes, je trie)",
+        "label": "Large (alerte ≥ 55, résumé ≥ 45)",
         "instant_threshold": 55,
         "digest_min_score": 45,
     },
     "balanced": {
-        "label": "Équilibré (recommandé)",
+        "label": "Équilibré (alerte ≥ 60, résumé ≥ 50)",
         "instant_threshold": 60,
         "digest_min_score": 50,
     },
     "strict": {
-        "label": "Sélectif (seulement les meilleures offres)",
+        "label": "Sélectif (alerte ≥ 75, résumé ≥ 60)",
         "instant_threshold": 75,
         "digest_min_score": 60,
     },
@@ -322,7 +322,7 @@ BUILTIN_SOURCE_PACKS: list[dict[str, Any]] = [
         "id": "banque_finance",
         "name": "Banque & Assurance",
         "description": "Société Générale, Coface",
-        "default_enabled": True,
+        "default_enabled": False,
         "sources": [
             {"name": "Société Générale", "type": "societegenerale", "enabled": True},
             {"name": "Coface", "type": "smartrecruiters", "enabled": True, "company_id": "Coface"},
@@ -332,7 +332,7 @@ BUILTIN_SOURCE_PACKS: list[dict[str, Any]] = [
         "id": "industrie_energie",
         "name": "Industrie, Aéro, Énergie & Infrastructures",
         "description": "Thales, Airbus, Air Liquide, Veolia, Egis",
-        "default_enabled": True,
+        "default_enabled": False,
         "sources": [
             {"name": "Thales", "type": "phenom", "enabled": True, "url": "https://careers.thalesgroup.com/global/en"},
             {"name": "Airbus", "type": "workday", "enabled": True, "every_hours": 24,
@@ -347,7 +347,7 @@ BUILTIN_SOURCE_PACKS: list[dict[str, Any]] = [
         "id": "tech_scaleups",
         "name": "Tech, ESN, Software & Deep-Tech",
         "description": "ALTEN, Sopra Steria, Amadeus, Ubisoft, Eurofins, VusionGroup, Dataiku, Mirakl, Algolia, Shift Technology, Exotec, Pasqal",
-        "default_enabled": True,
+        "default_enabled": False,
         "sources": [
             {"name": "ALTEN", "type": "smartrecruiters", "enabled": True, "company_id": "ALTEN"},
             {"name": "Sopra Steria", "type": "smartrecruiters", "enabled": True, "company_id": "SopraSteria1"},
