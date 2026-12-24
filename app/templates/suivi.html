@@ -18,6 +18,12 @@
     <span class="kpi-label"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Postulé</span>
     <strong class="kpi-val" data-count="applied">{{ applied | length }}</strong>
   </a>
+  {% if overdue %}
+  <a class="kpi-card kpi-overdue" href="#sec-applied">
+    <span class="kpi-label"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg>À relancer</span>
+    <strong class="kpi-val">{{ overdue }}</strong>
+  </a>
+  {% endif %}
 </div>
 
 <section class="follow" id="sec-saved">
@@ -45,7 +51,7 @@
   </div>
   <div class="empty empty-note" data-empty="applied"{{ ' hidden' if applied }}>
     <p><b>Aucune candidature enregistrée.</b></p>
-    <p class="muted">Clique sur <svg class="i inline-i" aria-hidden="true"><use href="#i-check"/></svg> sur une offre une fois ta candidature envoyée : la date est conservée.</p>
+    <p class="muted">Clique sur <svg class="i inline-i" aria-hidden="true"><use href="#i-check"/></svg> sur une offre une fois ta candidature envoyée : la date est conservée, et un rappel arrive sur Telegram au bout de 10 jours sans nouvelles.</p>
     <a class="btn primary small" href="/">Voir les offres</a>
   </div>
 </section>

@@ -400,7 +400,7 @@ main {
 .filter-toggle { display: none; }
 .filter-bar {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr)) auto;
+  grid-template-columns: repeat(6, minmax(0, 1fr)) auto;
   gap: 10px;
   align-items: end;
 }
@@ -795,7 +795,7 @@ form.note textarea:focus { outline: none; border-color: var(--accent); box-shado
   font-family: var(--font-mono); font-size: 12px; font-weight: 700; color: var(--accent-ink);
 }
 
-.suivi-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 28px; }
+.suivi-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; margin-bottom: 28px; }
 .kpi-card {
   display: flex; align-items: center; justify-content: space-between;
   padding: 20px 24px;
@@ -916,6 +916,24 @@ table.runs .res { text-align: right; font-weight: 700; }
 }
 .toast.show { opacity: 1; pointer-events: auto; transform: translate(-50%, 0); }
 .toast button { border: none; background: transparent; color: var(--accent-ink); font-weight: 700; font-size: 13px; padding: 2px 4px; }
+
+/* ── Contrat, étapes, déverrouillage ───────────────────────── */
+.pill.pill-local { background: var(--amber-tint); border-color: var(--amber-border); color: var(--amber); }
+.stage-form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.stage-form label { flex: 1 1 140px; display: grid; gap: 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.stage-form select, .stage-form input {
+  width: 100%; min-height: 36px; padding: 6px 9px; border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm); background: var(--surface-2); color: var(--ink); font-size: 13.5px;
+}
+.stage-form.overdue input { border-color: var(--amber-dot); }
+.stage-form.overdue label:last-of-type { color: var(--amber); }
+.kpi-overdue .kpi-label, .kpi-overdue .kpi-val { color: var(--amber); }
+.unlock { max-width: 560px; }
+.unlock form { margin: 14px 0; }
+.unlock-code input[name="code"] {
+  min-height: 42px; padding: 8px 12px; border: 1px solid var(--border-strong); border-radius: var(--r-sm);
+  background: var(--surface-2); color: var(--ink); font-family: var(--font-mono); font-size: 18px; letter-spacing: .12em;
+}
 
 /* ── Configuration (/setup) & Réglages (/reglages) ────── */
 .setup-hero {

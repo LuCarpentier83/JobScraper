@@ -42,6 +42,16 @@
         <span class="kpi-sub muted">Variables manquantes</span>
       {% endif %}
     </div>
+    <div class="kpi-tile">
+      <span class="kpi-label">Notes apprises de tes choix</span>
+      {% if learning.active %}
+        <strong class="kpi-val okc">Actives</strong>
+        <span class="kpi-sub muted">D'après {{ learning.liked + learning.hidden }} choix, ±10 points au plus</span>
+      {% else %}
+        <strong class="kpi-val">En attente</strong>
+        <span class="kpi-sub muted">{{ [learning.liked, learning.need] | min }}/{{ learning.need }} gardées · {{ [learning.hidden, learning.need] | min }}/{{ learning.need }} masquées</span>
+      {% endif %}
+    </div>
   </div>
   <div class="row-btns">
     <form method="post" action="/scan"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="/sources"><button class="btn primary" {{ 'disabled' if scan.running }}><svg class="i {{ 'spin' if scan.running }}" aria-hidden="true"><use href="#i-refresh"/></svg>Scanner maintenant</button></form>

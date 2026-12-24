@@ -3,12 +3,14 @@
 Barème (modifiable dans config.yaml) :
   base 20
   + 30  domaine visé (spécialité Business France si connue, sinon mot-clé métier dans le titre)
+  + 10  titre vague, mais au moins 3 notions différentes de ton métier dans la description
         sinon off_domain_points (malus : la destination seule ne suffit pas)
   + bonus de la meilleure spécialité cochée
   ± mots-clés (titre = plein tarif, description = moitié ; plafonné à +25)
   ± destination (zones de config.yaml)
   − durée hors plage
   ± concurrence (nombre de candidats Business France)
+  ± tes choix passés (favoris / candidatures / masquées), plafonné à ±10
   + fraîcheur (publiée il y a ≤ 3 jours)
 """
 from __future__ import annotations
@@ -48,6 +50,46 @@ def _pattern(kw: str) -> tuple[re.Pattern[str], bool]:
 def _has(kw: str, text: str, folded: str) -> bool:
     pat, case_sensitive = _pattern(kw)
     return bool(pat.search(text if case_sensitive else folded))
+
+
+def _strip_avoided(title: str, profile: dict[str, Any]) -> str:
+    """Retire du titre les expressions à éviter de plusieurs mots (« business developer ») : sinon leur
+    « developer » ferait passer un poste commercial pour ton métier."""
+    folded = _fold(title)
+    if len(folded) != len(title):  # caractère composé rare : les positions ne correspondraient plus
+        title = folded
+    for kw, pts in (profile.get("keywords") or {}).items():
+        if int(pts) >= 0 or len(kw.split()) < 2:
+            continue
+        pat, case_sensitive = _pattern(kw)
+        for m in reversed(list(pat.finditer(title if case_sensitive else _fold(title)))):
+            title = title[:m.start()] + " " * (m.end() - m.start()) + title[m.end():]
+    return title
+
+
+# Même notion en français et en anglais : ne compte qu'une fois dans la description
+_CONCEPTS = {
+    "logiciel": "software", "developpeur": "developer", "embarque": "embedded", "robotique": "robotics",
+    "fullstack": "full stack", "back-end": "backend", "front-end": "frontend", "data science": "data scientist",
+    "data engineering": "data engineer", "ingenieur systeme": "systems engineer",
+    "intelligence artificielle": "ai", "artificial intelligence": "ai", "ia": "ai",
+}
+# Trop courants dans les annonces de tous les métiers pour prouver quoi que ce soit hors du titre
+_AMBIENT = {"ai", "ia", "automation", "automatisme", "intelligence artificielle", "artificial intelligence", "digital"}
+DESCRIPTION_CONCEPTS = 3   # notions différentes du métier exigées dans la description
+
+
+def description_concepts(desc: str, profile: dict[str, Any]) -> list[str]:
+    """Notions de ton métier (domain_keywords) citées dans la description, sans doublon FR/EN."""
+    folded = _fold(desc)
+    out: dict[str, str] = {}
+    for kw in profile.get("domain_keywords") or []:
+        f = _fold(kw).strip()
+        if f in _AMBIENT:
+            continue
+        if _has(kw, desc, folded):
+            out.setdefault(_CONCEPTS.get(f, f), kw)
+    return list(out.values())
 
 
 def _days_since(d: str | None) -> int | None:
@@ -191,11 +233,15 @@ def zone_label(o: dict[str, Any], profile: dict[str, Any]) -> str | None:
     return z["label"] if z and not z.get("default") else None
 
 
-def score_offer(o: dict[str, Any], profile: dict[str, Any]) -> tuple[int, list[str]]:
+def score_offer(o: dict[str, Any], profile: dict[str, Any],
+                learned: dict[str, float] | None = None) -> tuple[int, list[str]]:
+    """Note et raisons. `learned` : poids appris de tes choix (voir learning.py), facultatif."""
     why: list[str] = []
     title = o.get("title") or ""
     desc = o.get("description") or ""
     t_fold, d_fold = _fold(title), _fold(desc)
+    useful = _strip_avoided(title, profile)   # titre sans les expressions à éviter, pour les mots positifs
+    u_fold = _fold(useful)
     place = ", ".join(x for x in (o.get("city"), o.get("country")) if x)
     if excluded_place(o, profile):
         return 0, ["Lieu exclu : " + place]
@@ -229,7 +275,7 @@ def score_offer(o: dict[str, Any], profile: dict[str, Any]) -> tuple[int, list[s
             pts = int(profile.get("off_domain_points", 0))
             score += pts
             why.append(f"{pts:+d} hors de tes domaines")
-        bonus = profile.get("specialization_bonus") or {}
+        bonus = {int(k): v for k, v in (profile.get("specialization_bonus") or {}).items()}  # clés en texte après la base
         sb = [(int(bonus[s["specializationId"]]), s.get("specializationLabel"))
               for s in specs if s.get("specializationId") in bonus]
         if sb:
@@ -244,22 +290,28 @@ def score_offer(o: dict[str, Any], profile: dict[str, Any]) -> tuple[int, list[s
             score += 30
             why.append("+30 tous métiers")
         else:
-            hits = [k for k in dom_kws if _has(k, title, t_fold)]
+            hits = [k for k in dom_kws if _has(k, useful, u_fold)]
+            in_desc = [] if hits or not desc else description_concepts(desc, profile)
             if hits:
                 in_domain = True
                 score += 30
                 why.append("+30 métier visé (" + ", ".join(hits[:4]) + ")")
+            elif len(in_desc) >= DESCRIPTION_CONCEPTS:
+                # Titre vague (« Ingénieur R&D Application ») mais mission clairement dans ton métier
+                in_domain = True
+                score += 10
+                why.append("+10 métier reconnu dans la description (" + ", ".join(in_desc[:4]) + ")")
             else:
                 pts = int(profile.get("off_domain_points", 0))
                 score += pts
-                why.append(f"{pts:+d} métier non reconnu dans le titre")
+                why.append(f"{pts:+d} métier non reconnu" + (" dans le titre ni la description" if desc else " dans le titre"))
 
     # 2. Mots-clés
     pos, neg = 0, 0
     kw_why = []
     for kw, pts in (profile.get("keywords") or {}).items():
         pts = int(pts)
-        if _has(kw, title, t_fold):
+        if _has(kw, useful, u_fold) if pts > 0 else _has(kw, title, t_fold):
             got = pts
         elif desc and _has(kw, desc, d_fold):
             got = int(pts / 2)
@@ -307,7 +359,15 @@ def score_offer(o: dict[str, Any], profile: dict[str, Any]) -> tuple[int, list[s
         elif cand >= 300:
             score -= 6; why.append(f"-6 très demandée ({cand} candidats)")
 
-    # 7. Fraîcheur
+    # 7. Tes choix passés (favoris, candidatures, offres masquées)
+    if learned:
+        from .learning import adjustment
+        pts, words = adjustment(title, learned)
+        if pts:
+            score += pts
+            why.append(f"{pts:+d} d'après tes choix ({', '.join(words)})")
+
+    # 8. Fraîcheur
     age = _days_since(o.get("published_at"))
     if age is not None and 0 <= age <= 3 and in_domain:
         score += 5

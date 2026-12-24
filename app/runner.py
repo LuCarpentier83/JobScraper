@@ -6,18 +6,23 @@ from datetime import datetime, timedelta, timezone
 import json
 import logging
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx
 
 from .config import Settings
 from .db import DB, now_iso
+from .learning import learn, progress
 from .listing import place_words
 from .notify import Telegram, _attr, _e, format_offer, safe_url
 from .scoring import score_offer, zone_label
 from .sources import SourceError, build_source
-from .sources.base import USER_AGENT, guess_duration
+from .sources.base import USER_AGENT, contract_of, guess_duration, tidy
+from .telegram_bot import TelegramBot, reminder_buttons, status_buttons
 
 log = logging.getLogger("vie.runner")
+
+OUTAGE_AFTER = 3   # échecs d'affilée avant de prévenir (un raté isolé est fréquent et sans conséquence)
 
 
 def _due(cfg: dict[str, Any], last_started: str | None) -> bool:
@@ -51,6 +56,8 @@ class Runner:
         self.db = db
         db.place_words = place_words(settings.profile)
         self.tg = Telegram(settings.telegram_token, settings.telegram_chat_id)
+        self.bot = TelegramBot(self.tg, db)
+        self.learned: dict[str, float] = {}        # poids appris de tes choix (learning.py)
         self._lock = asyncio.Lock()
         self.running = False
         self.current_source: str | None = None   # source en cours de lecture (affichée dans l'interface)
@@ -65,6 +72,17 @@ class Runner:
         self.tg.chat_id = self.s.telegram_chat_id
         self.db.place_words = place_words(self.s.profile)
         return self.rescore_all()
+
+    # ── Notes ────────────────────────────────────────────────
+    def _score(self, o: dict[str, Any]) -> tuple[int, list[str]]:
+        return score_offer(o, self.s.profile, self.learned)
+
+    def refresh_learning(self) -> bool:
+        """Relit tes favoris, candidatures et offres masquées. Vrai si les poids ont changé."""
+        p = progress(self.db.choices())
+        new = learn(p["liked_titles"], p["hidden_titles"])
+        changed, self.learned = new != self.learned, new
+        return changed
 
     def plan(self) -> dict[str, Any]:
         """Sources qu'un scan lancé maintenant lirait, et sources espacées qui attendent leur tour."""
@@ -97,7 +115,7 @@ class Runner:
                 fresh = [o for o in offers if o["uid"] not in existing]
                 if fresh:
                     # On complète d'abord celles qui semblent dans le domaine
-                    fresh.sort(key=lambda o: -score_offer(o, self.s.profile)[0])
+                    fresh.sort(key=lambda o: -self._score(o)[0])
                     try:
                         await src.enrich(client, fresh)
                     except Exception as e:  # l'enrichissement est un bonus
@@ -110,11 +128,12 @@ class Runner:
                             if not o.get(k) and old[k]:
                                 o[k] = old[k]
                         # la carte ne donne qu'un extrait : on garde la description complète déjà lue
-                        if len(old["description"] or "") > len(o.get("description") or ""):
-                            o["description"] = old["description"]
+                        known = tidy(old["description"]) or ""
+                        if len(known) > len(o.get("description") or ""):
+                            o["description"] = known
                     if not o.get("duration"):
                         o["duration"] = guess_duration(o.get("title"), o.get("description"))
-                    score, why = score_offer(o, self.s.profile)
+                    score, why = self._score(o)
                     o["zone"] = zone_label(o, self.s.profile)
                     batch.append((o, score, why))
                 new = await asyncio.to_thread(self.db.upsert_offers, batch)
@@ -173,7 +192,7 @@ class Runner:
             if d:
                 self.db.set_duration(uid, d)
                 o["duration"] = d
-        score, why = score_offer(o, self.s.profile)
+        score, why = self._score(o)
         self.db.update_score(uid, score, why, zone_label(o, self.s.profile) or "")
 
     # ── Scan complet ─────────────────────────────────────────
@@ -186,6 +205,8 @@ class Runner:
             self.started_at = now_iso()
             try:
                 first_run = self.db.is_empty()
+                if self.refresh_learning():  # tes derniers choix changent la note des offres connues
+                    await asyncio.to_thread(self.rescore_all)
                 results = []
                 last = {r["source"]: r["started_at"] for r in self.db.last_runs()}
                 async with self.client() as client:
@@ -204,13 +225,14 @@ class Runner:
                     await self._welcome(results)
                 elif notify:
                     await self.send_instant()
+                    await self.check_outages(results)
                 return results
             finally:
                 self.running = False
                 self.current_source = None
 
     async def _welcome(self, results: list[dict[str, Any]]) -> None:
-        top, _ = self.db.search(min_score=self.s.instant_threshold, zone="targets" if self.s.alert_zones_only else "", limit=5)
+        top, _ = self.db.search(contract="" if self.s.alert_local else "vie", min_score=self.s.instant_threshold, zone="targets" if self.s.alert_zones_only else "", limit=5)
         n = sum(r.get("fetched", 0) for r in results)
         self.db.mark_all_seen()
         header = (f"👋 <b>VIE Scraper est en route</b>\n{n} offres indexées. "
@@ -220,9 +242,49 @@ class Runner:
             header += "\n\nLe top actuel :"
         await self.tg.send_chunks(header, [format_offer(o, self.s.public_url, long=False) for o in top])
 
+    # ── Pannes ───────────────────────────────────────────────
+    def _when(self, utc: str | None) -> str:
+        if not utc:
+            return "jamais"
+        d = datetime.fromisoformat(utc.replace(" ", "T")).replace(tzinfo=timezone.utc)
+        return d.astimezone(ZoneInfo(self.s.timezone)).strftime("%d/%m à %H:%M")
+
+    async def check_outages(self, results: list[dict[str, Any]]) -> None:
+        """Un message quand une source échoue OUTAGE_AFTER fois d'affilée, un autre quand elle remarche.
+        Les pannes signalées sont gardées en base : un redémarrage ne les annonce pas deux fois."""
+        if not self.s.telegram_enabled:
+            return
+        known: dict[str, Any] = self.db.get_setting("outages") or {}
+        names = {s["name"] for s in self.s.sources if s.get("enabled", True)}
+        now = {n: v for n, v in known.items() if n in names}   # source retirée : on oublie sa panne
+        ok_runs = self.db.last_ok_runs()
+        down, up = [], []
+        for r in results:
+            name = r["source"]
+            if r.get("ok"):
+                if name in now:
+                    up.append(name)
+            elif name not in now and (n := self.db.failures_in_a_row(name)) >= OUTAGE_AFTER:
+                last = ok_runs[name]["finished_at"] if name in ok_runs else None
+                down.append((name, f"<b>{_e(name)}</b> : {n} échecs d'affilée, dernier succès : {self._when(last)}\n"
+                                   f"<i>{_e((r.get('error') or '')[:200])}</i>"))
+        if down and await self.tg.send_chunks("⚠️ <b>Source en panne</b>\nSes nouvelles offres ne sont plus lues.",
+                                              [text for _, text in down]):
+            now.update({name: now_iso() for name, _ in down})
+        if up and await self.tg.send("✅ <b>De nouveau lue</b> : " + ", ".join(
+                f"{_e(n)} (panne signalée le {self._when(now[n])})" for n in up)):
+            for n in up:
+                now.pop(n)
+        if now != known:
+            self.db.set_setting("outages", now)
+
     # ── Alertes ──────────────────────────────────────────────
+    def _alertable(self, rows: list[Any]) -> list[Any]:
+        """Les contrats locaux restent visibles sur le site, mais ne déclenchent pas d'alerte."""
+        return list(rows) if self.s.alert_local else [r for r in rows if contract_of(r) == "vie"]
+
     async def send_instant(self) -> int:
-        rows = self.db.pending_instant(self.s.instant_threshold, self.s.alert_zones_only)
+        rows = self._alertable(self.db.pending_instant(self.s.instant_threshold, self.s.alert_zones_only))
         # Une offre déjà signalée sous une autre source (même poste publié deux fois) : pas de 2e alerte
         fresh, seen, echoes = [], set(), []
         for r in rows:
@@ -249,13 +311,38 @@ class Runner:
         title = "🔥 <b>Offre à ne pas rater</b>" if len(to_send) == 1 else f"🔥 <b>{len(to_send)} offres à ne pas rater</b>"
         if len(rows) > 10:
             title += f" (10 sur {len(rows)})"
-        if await self.tg.send_chunks(title, blocks):
-            self.db.mark([r["uid"] for r in to_send], "notified_at")
-            return len(to_send)
-        return 0
+        # Un message par offre, pour que chacune ait ses boutons ; seul le premier fait sonner le téléphone
+        sent = 0
+        for i, (r, block) in enumerate(zip(to_send, blocks)):
+            text = block if i else f"{title}\n\n{block}"
+            if not await self.tg.send(text, [status_buttons(r["uid"])], silent=i > 0):
+                break  # le reste repartira au prochain scan
+            self.db.mark([r["uid"]], "notified_at")
+            sent += 1
+        return sent
+
+    async def send_reminders(self) -> int:
+        """Candidatures sans réponse arrivées à leur date de rappel."""
+        if not self.s.telegram_enabled:
+            return 0
+        n = 0
+        for r in self.db.due_reminders()[:10]:
+            text = (f"⏰ <b>Candidature à relancer ?</b>\n\n{format_offer(r, self.s.public_url, long=False)}\n"
+                    f"<i>Postulé le {self._when(r['status_at'])[:5]}"
+                    + (" · l'offre n'est plus en ligne" if not r["active"] else "") + "</i>")
+            if not await self.tg.send(text, reminder_buttons(r["uid"])):
+                break
+            self.db.mark_reminded(r["uid"])
+            n += 1
+        return n
+
+    async def daily(self) -> None:
+        """Rendez-vous du matin : résumé, puis relances."""
+        await self.send_digest()
+        await self.send_reminders()
 
     async def send_digest(self) -> int:
-        rows = self.db.pending_digest(self.s.digest_min_score, self.s.elsewhere_digest_min_score)
+        rows = self._alertable(self.db.pending_digest(self.s.digest_min_score, self.s.elsewhere_digest_min_score))
         stats = self.db.stats()
         if not rows:
             await self.tg.send(f"☀️ <b>Résumé VIE</b> : pas de nouvelle offre pertinente depuis hier.\n"
@@ -264,18 +351,20 @@ class Runner:
             return 0
         header = (f"☀️ <b>Résumé VIE : {len(rows)} nouvelle{'s' if len(rows) > 1 else ''} "
                   f"offre{'s' if len(rows) > 1 else ''} pour toi</b>")
-        blocks = [format_offer(r, self.s.public_url, long=False) for r in rows[:25]]
+        cards = [(f"{i}. " + format_offer(r, self.s.public_url, long=False), status_buttons(r["uid"], i))
+                 for i, r in enumerate(rows[:25], 1)]
         if len(rows) > 25:
             more = f"… et {len(rows) - 25} autres"
             app_link = safe_url(self.s.public_url)
-            blocks.append(f'<a href="{_attr(app_link)}/?new=1">{more}</a>' if app_link else more)
-        if await self.tg.send_chunks(header, blocks):
+            cards.append((f'<a href="{_attr(app_link)}/?new=1">{more}</a>' if app_link else more, []))
+        if await self.tg.send_cards(header, cards):
             self.db.mark([r["uid"] for r in rows], "digested_at")
             return len(rows)
         return 0
 
     # ── Re-calcul des scores après modification du profil ───
     def rescore_all(self) -> int:
+        self.refresh_learning()
         durations: list[tuple[str, int]] = []
         updates: list[tuple[str, int, list[str], str]] = []
         for r in self.db.all_for_rescore():
@@ -286,7 +375,7 @@ class Runner:
                 if d:
                     durations.append((r["uid"], d))
                     o["duration"] = d
-            score, why = score_offer(o, self.s.profile)
+            score, why = self._score(o)
             zone = zone_label(o, self.s.profile) or ""
             if (score != r["score"] or json.dumps(why, ensure_ascii=False) != r["score_detail"]
                     or zone != (r["zone"] or "")):

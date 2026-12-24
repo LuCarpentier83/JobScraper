@@ -20,6 +20,7 @@
       <a class="title" href="/offre/{{ o.uid | quote_uid }}">{{ o.title }}</a>
     </div>
     <div class="card-pills">
+      {% if o.contract == 'local' %}<span class="pill pill-local" title="Publiée par une chambre de commerce sans mention de VIE : sans doute un contrat local">Contrat local</span>{% endif %}
       {% if o.pay_value %}<span class="pill pay{{ ' est' if o.pay_estimated }}" title="{{ 'Estimation : indemnité des VIE Business France dans ce pays (fixée par décret)' if o.pay_estimated else 'Indemnité mensuelle VIE' }}">{{ '≈ ' if o.pay_estimated }}{{ o.pay_value | eur }}/mois</span>{% endif %}
       {% if o.zone and show_zone %}<span class="pill zone-badge z{{ loop_zone_index(o.zone) }}" title="{{ o.zone }}">{{ zone_short(o.zone) }}</span>{% endif %}
       {% if o.duration %}<span class="pill">{{ o.duration }} mois</span>{% endif %}
@@ -27,6 +28,7 @@
       {% if o.is_new %}<span class="pill pill-new">Nouvelle</span>{% endif %}
       {% if not o.active %}<span class="pill pill-closed">Retirée</span>{% endif %}
     </div>
+    {% if show_stage and o.status == 'applied' %}{% include "_stage.html" %}{% endif %}
     {% if o.note %}<p class="card-note" title="{{ o.note }}"><svg class="i" aria-hidden="true"><use href="#i-note"/></svg><span>{{ o.note[:72] }}{{ '…' if o.note|length > 72 }}</span></p>{% endif %}
   </div>
 

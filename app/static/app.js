@@ -115,6 +115,9 @@
     try {
       await setStatus(scope.dataset.uid, status);
       paint(scope, status);
+      // Nouvelle candidature (ou annulée) : la page recharge pour afficher (ou retirer) l'étape et le rappel
+      const tracked = document.querySelector('[data-section]') || !scope.classList.contains('card');
+      if (tracked && (status === 'applied' || before === 'applied')) { location.reload(); return; }
       if (scope.classList.contains('card')) place(scope, status, before);
       else toast(LABEL[status] || 'Enregistré');
     } catch (err) {
@@ -160,6 +163,7 @@
   document.addEventListener('change', (e) => {
     const el = e.target;
     const id = el.getAttribute?.('form');
+    if (el.closest?.('form[data-autosubmit]')) { el.closest('form').requestSubmit(); return; }
     if (id && el.matches('select, input[type="checkbox"]')) document.getElementById(id)?.requestSubmit();
   });
 

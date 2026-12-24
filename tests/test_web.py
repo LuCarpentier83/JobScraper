@@ -29,6 +29,21 @@ def csrf_of(html):
     return re.search(r'name="csrf" (?:content|value)="([^"]+)"', html).group(1)
 
 
+def open_settings(c, m):
+    """Déverrouille Réglages comme le ferait l'utilisateur : code reçu sur Telegram, puis saisi."""
+    import httpx
+    sent, old = [], m.runner.tg.transport
+    m.runner.tg.transport = httpx.MockTransport(
+        lambda r: sent.append(r.content.decode()) or httpx.Response(200, json={"ok": True}))
+    tok = csrf_of(c.get("/deverrouiller").text)
+    c.post("/deverrouiller/code", data={"csrf": tok})
+    code = re.search(r"<b>(\d{6})</b>", sent[-1]).group(1)
+    r = c.post("/deverrouiller", data={"csrf": tok, "code": code}, follow_redirects=False)
+    m.runner.tg.transport = old
+    assert r.headers["location"] == "/reglages"
+    return code
+
+
 def test_browse_without_login(settings, monkeypatch):
     m = make_app(settings, monkeypatch)
     with TestClient(m.app) as c:
@@ -283,6 +298,7 @@ def test_telegram_detect_custom_sources_and_yaml_io(settings, monkeypatch):
         })
     )
     with TestClient(m.app) as c:
+        open_settings(c, m)
         reg = c.get("/reglages")
         tok = csrf_of(reg.text)
 

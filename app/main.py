@@ -7,8 +7,9 @@ import logging
 import os
 import re
 import secrets
+import time
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlencode
@@ -17,7 +18,7 @@ from zoneinfo import ZoneInfo
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
-from fastapi import FastAPI, Form, HTTPException, Request
+from fastapi import Depends, FastAPI, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -25,14 +26,16 @@ from starlette.middleware.sessions import SessionMiddleware
 import yaml
 
 from .config import load_settings, parse_digest_time, validate_config
-from .db import DB, STATUSES
+from .db import DB, STAGES, STATUSES
+from .learning import progress
 from .notify import detect_chat_ids, is_valid_telegram_token, safe_scrape_url, safe_url
 from .pay import country_name, eur, pay_of
-from .presets import ALERT_MODES, build_config, default_ui_selection, fresh_ui_selection, parse_csv_list, seed_presets
+from .presets import (ALERT_MODES, build_config, config_from_selection, default_ui_selection, fresh_ui_selection,
+                      merge_config, parse_csv_list, seed_presets)
 from .runner import Runner, next_try
 from .scoring import _fold, _matches, destination_of
 from .sources import SourceError, build_source
-from .sources.base import looks_truncated
+from .sources.base import contract_of, looks_truncated
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s — %(message)s")
 log = logging.getLogger("vie")
@@ -86,7 +89,7 @@ def _reschedule_jobs(*, run_scan_now: bool = False) -> None:
     if scheduler.get_job("digest"):
         scheduler.reschedule_job("digest", trigger=cron)
     else:
-        scheduler.add_job(runner.send_digest, cron, id="digest", max_instances=1,
+        scheduler.add_job(runner.daily, cron, id="digest", max_instances=1,
                           coalesce=True, misfire_grace_time=3600)
 
 
@@ -106,9 +109,10 @@ async def lifespan(app: FastAPI):
     digest_kw: dict[str, Any] = {"id": "digest", "max_instances": 1, "coalesce": True, "misfire_grace_time": 3600}
     if pending_setup:
         digest_kw["next_run_time"] = None
-    scheduler.add_job(runner.send_digest, CronTrigger(hour=hh, minute=mm, timezone=settings.timezone), **digest_kw)
+    scheduler.add_job(runner.daily, CronTrigger(hour=hh, minute=mm, timezone=settings.timezone), **digest_kw)
     if os.environ.get("DISABLE_SCHEDULER") != "1":
         scheduler.start()
+        runner.bot.start()
         if pending_setup:
             log.info("Planificateur en attente de la configuration initiale (/setup)")
         else:
@@ -117,6 +121,7 @@ async def lifespan(app: FastAPI):
     else:
         log.info("Planificateur désactivé (DISABLE_SCHEDULER=1) : scans à la main seulement")
     yield
+    await runner.bot.stop()
     task = getattr(app.state, "scan_task", None)
     if task and not task.done():
         task.cancel()
@@ -283,13 +288,18 @@ def decorate(o: Any, estimates: dict[str, float]) -> dict[str, Any]:
     if tp:
         o["place"] = f"{tp} (d'après le titre)"
         o["published_from"] = published_from
-        pay, est = pay_of({"pay": o.get("pay"), "country": tp, "city": None}, estimates)
+        pay, est = pay_of({"pay": o.get("pay"), "country": tp, "city": None},
+                          {} if contract_of(o) == "local" else estimates)
     else:
         o["place"] = published_from
         o["published_from"] = ""
-        pay, est = pay_of(o, estimates)
+        # l'indemnité VIE d'un pays ne dit rien du salaire d'un contrat local
+        pay, est = pay_of(o, {} if contract_of(o) == "local" else estimates)
     o["pay_value"], o["pay_estimated"] = pay, est
     o["is_new"] = is_new(o)
+    o["contract"] = contract_of(o)
+    o["overdue"] = bool(o.get("status") == "applied" and o.get("remind_at")
+                        and o["remind_at"] <= date.today().isoformat())
     o["truncated"] = looks_truncated(o.get("description"))
     seen = parse_utc(o.get("last_seen"))
     o["unseen_days"] = int((datetime.now(timezone.utc) - seen).total_seconds() // 86400) if seen else 0
@@ -322,6 +332,38 @@ def check_csrf(request: Request, token: str | None) -> None:
     expected = request.session.get("csrf")
     if not expected or not token or not secrets.compare_digest(expected, token):
         raise HTTPException(403, "Jeton de sécurité invalide, recharge la page.")
+
+
+# Réglages change le profil et la destination des alertes : contrairement au reste, il demande un code,
+# envoyé sur le Telegram configuré (ou écrit dans les logs du conteneur). Un appareil déverrouillé le reste 30 jours.
+UNLOCK_DAYS = 30
+CODE_MINUTES = 10
+CODE_TRIES = 5
+_code: dict[str, Any] = {}
+
+
+class Locked(Exception):
+    pass
+
+
+def is_unlocked(request: Request) -> bool:
+    return needs_setup() or float(request.session.get("unlocked") or 0) > time.time()
+
+
+def unlock(request: Request) -> None:
+    request.session["unlocked"] = time.time() + UNLOCK_DAYS * 86400
+
+
+def settings_access(request: Request) -> None:
+    if not is_unlocked(request):
+        raise Locked
+
+
+@app.exception_handler(Locked)
+async def locked(request: Request, exc: Locked):
+    if request.url.path.startswith("/api/"):
+        return JSONResponse({"ok": False, "error": "Réglages verrouillés : recharge la page."}, status_code=403)
+    return RedirectResponse("/deverrouiller", status_code=303)
 
 
 def flash(request: Request, kind: str, text: str) -> None:
@@ -457,7 +499,8 @@ STATUS_LABELS = {"new": "À traiter", "saved": "Favoris", "applied": "Postulé",
 
 @app.get("/", response_class=HTMLResponse)
 async def offers(request: Request, q: str = "", status: str = "", source: str = "", country: str = "",
-                 zone: str | None = None, min: str = "", sort: str = "score", new: str = "", page: int = 1):
+                 zone: str | None = None, min: str = "", sort: str = "score", new: str = "", contract: str = "",
+                 page: int = 1):
     if needs_setup():
         return RedirectResponse("/setup", status_code=303)
     q = q.strip()
@@ -470,11 +513,16 @@ async def offers(request: Request, q: str = "", status: str = "", source: str = 
     worldwide = settings.worldwide
     if zone is None:  # par défaut : monde entier si activé, sinon tes destinations
         zone = "all" if (worldwide or not zone_order) else "targets"
-    res = db.listing(q=q, status=status, source=source, country=country, zone=zone, min_score=min_score,
+    # Par défaut, seulement les VIE. Un statut, une source ou une recherche choisis montrent tout :
+    # un contrat local mis en favori ne doit pas disparaître.
+    if contract not in ("vie", "local", "all"):
+        contract = ""
+    kind = contract or ("all" if status in ("saved", "applied", "hidden", "all") or source or q else "vie")
+    res = db.listing(contract="" if kind == "all" else kind, q=q, status=status, source=source, country=country, zone=zone, min_score=min_score,
                      only_new_days=2 if new else 0, include_elsewhere=worldwide,
                      sort=sort, limit=PAGE, offset=(page - 1) * PAGE)
     params = dict(q=q, status=status, source=source, country=country, zone=zone,
-                  min=min if explicit_min else "", sort=sort, new=new)
+                  min=min if explicit_min else "", sort=sort, new=new, contract=contract)
     qs = lambda **kw: urlencode({k: v for k, v in {**params, **kw}.items() if v not in ("", None)})
     # Filtres actifs, chacun avec son lien pour le retirer
     active = []
@@ -488,11 +536,14 @@ async def offers(request: Request, q: str = "", status: str = "", source: str = 
         active.append((source, qs(source="", page="")))
     if new:
         active.append(("Nouvelles (48 h)", qs(new="", page="")))
+    if contract:
+        active.append(({"vie": "VIE", "local": "Contrats locaux", "all": "VIE et contrats locaux"}[contract],
+                       qs(contract="", page="")))
     total = res["total"]
     est = db.pay_by_country()
     return render(request, "offers.html", rows=[decorate(o, est) for o in res["rows"]], total=total, page=page,
                   pages=max(1, -(-total // PAGE)), f=params, qs=qs, zone_counts=res["zones"], zones=zone_order,
-                  worldwide=worldwide, total_all=res["total_all"],
+                  worldwide=worldwide, total_all=res["total_all"], n_local=res["local"] if kind == "vie" else 0,
                   countries=db.destination_countries(all_zones=worldwide), sources=db.sources(), active=active,
                   min_score=min_score, explicit_min=explicit_min, scan=scan_state(),
                   show_zone=zone in ("targets", "asie", "all"))
@@ -503,7 +554,9 @@ async def follow(request: Request):
     est = db.pay_by_country()
     lists = {s: [decorate(o, est) for o in db.listing(status=s, include_inactive=True, sort="status_at",
                                                       limit=500)["rows"]] for s in ("saved", "applied")}
-    return render(request, "suivi.html", saved=lists["saved"], applied=lists["applied"], show_zone=True)
+    applied = sorted(lists["applied"], key=lambda o: not o["overdue"])   # à relancer d'abord
+    return render(request, "suivi.html", saved=lists["saved"], applied=applied, show_zone=True, show_stage=True,
+                  stages=STAGES, overdue=sum(o["overdue"] for o in applied))
 
 
 @app.get("/offre/{uid:path}", response_class=HTMLResponse)
@@ -514,7 +567,7 @@ async def offer_detail(request: Request, uid: str):
     o = decorate(row, db.pay_by_country())
     o["also"] = [r for r in db.duplicate_rows_of(uid) if r["uid"] != uid]
     return render(request, "offer.html", o=o, why=json.loads(o["score_detail"] or "[]"),
-                  tags=json.loads(o["tags"] or "[]"), stale_days=settings.stale_days)
+                  tags=json.loads(o["tags"] or "[]"), stale_days=settings.stale_days, stages=STAGES)
 
 
 @app.post("/api/status")
@@ -556,6 +609,31 @@ async def save_status(request: Request, uid: str, status: str = Form(...), csrf:
     return RedirectResponse(f"/offre/{quote_uid(uid)}", status_code=303)
 
 
+@app.post("/offre/{uid:path}/etape")
+async def save_stage(request: Request, uid: str, stage: str = Form(""), remind_at: str = Form(""),
+                     csrf: str = Form(""), next: str = Form("/suivi")):
+    """Étape d'une candidature et date du prochain rappel (vide = aucun)."""
+    check_csrf(request, csrf)
+    row = db.get_offer(uid)
+    if not row:
+        raise HTTPException(404, "Offre introuvable")
+    if stage not in STAGES or row["status"] != "applied":
+        raise HTTPException(400, "Étape invalide")
+    day = remind_at.strip()
+    if day:
+        try:
+            day = date.fromisoformat(day).isoformat()
+        except ValueError:
+            raise HTTPException(400, "Date invalide")
+    if stage != (row["stage"] or "sent"):
+        db.set_stage(uid, stage)          # nouvelle étape : son rappel habituel…
+        if day and day != row["remind_at"]:
+            db.set_reminder(uid, day)     # …sauf si une date a été choisie en même temps
+    elif day != (row["remind_at"] or ""):
+        db.set_reminder(uid, day or None)
+    return RedirectResponse(safe_next(next, "/suivi"), status_code=303)
+
+
 @app.get("/sources", response_class=HTMLResponse)
 async def sources_page(request: Request):
     last = {r["source"]: r for r in db.last_runs()}
@@ -563,7 +641,7 @@ async def sources_page(request: Request):
     digest = scheduler.get_job("digest") if scheduler.running else None
     states = {s["name"]: source_state(s, last.get(s["name"])) for s in settings.sources}
     return render(request, "sources.html", sources=settings.sources, states=states, kinds=SOURCE_KINDS,
-                  recent=db.recent_runs(40), scan=scan_state(),
+                  recent=db.recent_runs(40), scan=scan_state(), learning=progress(db.choices()),
                   next_scan=getattr(job, "next_run_time", None), next_digest=getattr(digest, "next_run_time", None))
 
 
@@ -659,12 +737,52 @@ def _settings_ctx(*, is_setup: bool) -> dict[str, Any]:
     }
 
 
-@app.get("/setup", response_class=HTMLResponse)
+@app.get("/deverrouiller", response_class=HTMLResponse)
+async def unlock_page(request: Request):
+    if is_unlocked(request):
+        return RedirectResponse("/reglages", status_code=303)
+    return render(request, "unlock.html", sent=_code.get("until", 0) > time.time(), minutes=CODE_MINUTES,
+                  days=UNLOCK_DAYS)
+
+
+@app.post("/deverrouiller/code")
+async def unlock_send(request: Request, csrf: str = Form("")):
+    check_csrf(request, csrf)
+    now = time.time()
+    if now - _code.get("sent", 0) < 60:
+        flash(request, "warn", "Un code vient d'être envoyé : attends une minute avant d'en demander un autre.")
+        return RedirectResponse("/deverrouiller", status_code=303)
+    value = f"{secrets.randbelow(10 ** 6):06d}"
+    _code.update(value=value, until=now + CODE_MINUTES * 60, sent=now, tries=0)
+    if await runner.tg.send(f"🔐 Code pour ouvrir les Réglages : <b>{value}</b>\nValable {CODE_MINUTES} min. "
+                            "Si tu n'as rien demandé, ignore ce message."):
+        flash(request, "ok", "Code envoyé sur Telegram.")
+    else:
+        log.warning("Code pour ouvrir les Réglages : %s (valable %d min)", value, CODE_MINUTES)
+        flash(request, "warn", "Telegram ne répond pas ou n'est pas configuré : le code est écrit dans les logs "
+                               "(commande : docker logs vie-watch).")
+    return RedirectResponse("/deverrouiller", status_code=303)
+
+
+@app.post("/deverrouiller")
+async def unlock_check(request: Request, csrf: str = Form(""), code: str = Form("")):
+    check_csrf(request, csrf)
+    valid = _code.get("until", 0) > time.time() and _code.get("tries", 0) < CODE_TRIES
+    _code["tries"] = _code.get("tries", 0) + 1
+    if valid and secrets.compare_digest(re.sub(r"\D", "", code), _code["value"]):
+        _code["until"] = 0     # un code ne sert qu'une fois
+        unlock(request)
+        return RedirectResponse("/reglages", status_code=303)
+    flash(request, "bad", "Code faux ou expiré." if valid else "Code expiré ou trop d'essais : demande-en un nouveau.")
+    return RedirectResponse("/deverrouiller", status_code=303)
+
+
+@app.get("/setup", response_class=HTMLResponse, dependencies=[Depends(settings_access)])
 async def setup_page(request: Request):
     return render(request, "settings.html", **_settings_ctx(is_setup=True))
 
 
-@app.get("/reglages", response_class=HTMLResponse)
+@app.get("/reglages", response_class=HTMLResponse, dependencies=[Depends(settings_access)])
 async def settings_page(request: Request):
     return render(request, "settings.html", **_settings_ctx(is_setup=False))
 
@@ -745,6 +863,10 @@ async def _save_settings(request: Request, *, is_setup: bool) -> RedirectRespons
         preserve_cities_excluded=preserve_cities,
         preserve_companies=preserve_companies,
     )
+    if was_pending_setup:
+        unlock(request)   # celui qui installe garde la main sur ses réglages
+    else:                 # le reste du profil, mots-clés et sources réglés à la main compris, ne bouge pas
+        cfg = merge_config(settings.raw, config_from_selection(db, existing_sel, settings.raw), cfg)
     db.set_setting("config", cfg)
     db.set_setting("setup_done", True)
 
@@ -793,17 +915,17 @@ async def _save_settings(request: Request, *, is_setup: bool) -> RedirectRespons
     return RedirectResponse("/reglages", status_code=303)
 
 
-@app.post("/setup")
+@app.post("/setup", dependencies=[Depends(settings_access)])
 async def save_setup(request: Request):
     return await _save_settings(request, is_setup=True)
 
 
-@app.post("/reglages")
+@app.post("/reglages", dependencies=[Depends(settings_access)])
 async def save_settings(request: Request):
     return await _save_settings(request, is_setup=False)
 
 
-@app.post("/reglages/source")
+@app.post("/reglages/source", dependencies=[Depends(settings_access)])
 async def add_custom_source(
     request: Request,
     csrf: str = Form(""),
@@ -871,7 +993,7 @@ async def add_custom_source(
     return RedirectResponse("/reglages#sources-custom", status_code=303)
 
 
-@app.post("/reglages/source/delete")
+@app.post("/reglages/source/delete", dependencies=[Depends(settings_access)])
 async def delete_custom_source(request: Request, csrf: str = Form(""), name: str = Form("")):
     check_csrf(request, csrf)
     name = name.strip()
@@ -890,7 +1012,7 @@ async def delete_custom_source(request: Request, csrf: str = Form(""), name: str
     return RedirectResponse("/reglages#sources-custom", status_code=303)
 
 
-@app.post("/api/telegram-detect")
+@app.post("/api/telegram-detect", dependencies=[Depends(settings_access)])
 async def api_telegram_detect(request: Request):
     check_csrf(request, request.headers.get("x-csrf"))
     try:
@@ -901,7 +1023,16 @@ async def api_telegram_detect(request: Request):
     if not token:
         return JSONResponse({"ok": False, "error": "Colle d'abord le token de ton bot Telegram."}, status_code=400)
     try:
-        chats = await detect_chat_ids(token, transport=runner.tg.transport)
+        # Telegram n'accepte qu'une lecture à la fois : les boutons font une pause pendant la détection
+        await runner.bot.stop()
+        try:
+            chats = await detect_chat_ids(token, transport=runner.tg.transport)
+        finally:
+            if scheduler.running:
+                runner.bot.start()
+        if token == settings.telegram_token:   # messages déjà lus par les boutons
+            known = {c["id"] for c in chats}
+            chats += [{"id": i, "name": n} for i, n in (db.get_setting("tg_chats") or {}).items() if i not in known]
     except ValueError as e:
         return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
     except Exception:
@@ -910,7 +1041,7 @@ async def api_telegram_detect(request: Request):
     return JSONResponse({"ok": True, "chats": chats})
 
 
-@app.get("/reglages/export")
+@app.get("/reglages/export", dependencies=[Depends(settings_access)])
 async def export_config():
     clean = {k: v for k, v in settings.raw.items() if k != "needs_setup"}
     text = yaml.safe_dump(clean, allow_unicode=True, sort_keys=False)
@@ -921,7 +1052,7 @@ async def export_config():
     )
 
 
-@app.post("/reglages/import")
+@app.post("/reglages/import", dependencies=[Depends(settings_access)])
 async def import_config(request: Request, csrf: str = Form(""), yaml_text: str = Form("")):
     check_csrf(request, csrf)
     if len(yaml_text.encode("utf-8", errors="ignore")) > MAX_IMPORT_BYTES:

@@ -91,6 +91,13 @@
           {% for s in sources %}<option value="{{ s }}" {{ 'selected' if f.source == s }}>{{ s }}</option>{% endfor %}
         </select>
       </div>
+      <div class="field">
+        <label for="f-contract">Contrat</label>
+        <select id="f-contract" name="contract" form="f" aria-label="Type de contrat">
+          {% for v, l in [('', 'VIE (défaut)'), ('all', 'VIE et contrats locaux'), ('local', 'Contrats locaux')] %}
+          <option value="{{ v }}" {{ 'selected' if f.contract == v }}>{{ l }}</option>{% endfor %}
+        </select>
+      </div>
       <label class="chk"><input type="checkbox" name="new" value="1" form="f" {{ 'checked' if f.new }}><span>Nouvelles 48h</span></label>
       <noscript><button class="btn primary" type="submit" form="f">Appliquer</button></noscript>
     </div>
@@ -101,7 +108,7 @@
   {# la note minimale par défaut se lit dans le compte ; seuls les filtres choisis deviennent des étiquettes #}
   {% set default_min = min_score and not explicit_min %}
   {% set chips = active[1:] if default_min else active %}
-  <p class="count">{{ total }} offre{{ 's' if total != 1 }}{% if default_min %} notée{{ 's' if total != 1 }} {{ min_score }} ou plus{% endif %}{% if pages > 1 %} · page {{ page }}/{{ pages }}{% endif %}</p>
+  <p class="count">{{ total }} offre{{ 's' if total != 1 }}{% if default_min %} notée{{ 's' if total != 1 }} {{ min_score }} ou plus{% endif %}{% if n_local %} · <a class="ext" href="/?{{ qs(contract='local', page='') }}">{{ n_local }} contrat{{ 's' if n_local > 1 }} {{ 'locaux' if n_local > 1 else 'local' }} à part</a>{% endif %}{% if pages > 1 %} · page {{ page }}/{{ pages }}{% endif %}</p>
   {% if chips %}
   <ul class="active-filters" aria-label="Filtres actifs">
     {% for label, url in chips %}<li><a href="/?{{ url }}" title="Retirer ce filtre">{{ label }}<span class="x" aria-hidden="true">✕</span><span class="sr">, retirer</span></a></li>{% endfor %}

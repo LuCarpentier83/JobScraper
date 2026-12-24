@@ -4,12 +4,14 @@ from __future__ import annotations
 import json
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
 from . import listing
+from .learning import words_of
 from .pay import country_key
+from .sources.base import contract_of
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS offers (
@@ -43,7 +45,11 @@ CREATE TABLE IF NOT EXISTS offers (
     first_seen     TEXT NOT NULL,
     last_seen      TEXT NOT NULL,
     notified_at    TEXT,
-    digested_at    TEXT
+    digested_at    TEXT,
+    stage          TEXT,                       -- étape de la candidature (voir STAGES)
+    stage_at       TEXT,
+    remind_at      TEXT,                       -- prochain rappel (AAAA-MM-JJ)
+    reminded_at    TEXT                        -- dernier rappel envoyé (AAAA-MM-JJ)
 );
 CREATE INDEX IF NOT EXISTS idx_offers_score ON offers(score DESC);
 CREATE INDEX IF NOT EXISTS idx_offers_first_seen ON offers(first_seen DESC);
@@ -84,12 +90,18 @@ CREATE INDEX IF NOT EXISTS idx_presets_kind ON presets(kind, sort_order);
 
 STATUSES = ("new", "saved", "applied", "hidden")
 
+# Étapes d'une candidature, et jours avant le prochain rappel (None = plus de rappel)
+STAGES = {"sent": "📨 Envoyée", "followed": "📨 Relancée", "interview": "📅 Entretien",
+          "offer": "🎉 Proposition", "rejected": "❌ Refus"}
+STAGE_REMINDER = {"sent": 10, "followed": 10, "interview": 7, "offer": None, "rejected": None}
+INTERRUPTED = "Scan interrompu (redémarrage)"
+
 # Colonnes chargées pour les listes et la déduplication (sans `raw`, parfois volumineux)
 _LIST_COLS = (
     "uid, source, kind, external_id, title, company, city, country, zone, "
     "duration, start_date, published_at, url, description, tags, candidates, views, "
     "pay, score, score_detail, status, status_at, note, baseline, details_at, "
-    "active, first_seen, last_seen, notified_at, digested_at"
+    "active, first_seen, last_seen, notified_at, digested_at, stage, stage_at, remind_at, reminded_at"
 )
 
 
@@ -101,6 +113,7 @@ def now_iso() -> str:
 class DB:
     def __init__(self, path: Path):
         self.path = Path(path)
+        self.follow_up_days = STAGE_REMINDER["sent"]
         self.path.parent.mkdir(parents=True, exist_ok=True)
         # mots de lieux ignorés pour reconnaître les doublons (complétés avec config.yaml par le Runner)
         self.place_words: set[str] = listing.place_words()
@@ -110,7 +123,8 @@ class DB:
             cols = {r[1] for r in c.execute("PRAGMA table_info(offers)")}
             # bases créées par une version précédente
             for col, decl in (("zone", "TEXT"), ("pay", "REAL"), ("status_at", "TEXT"),
-                              ("baseline", "INTEGER DEFAULT 0"), ("details_at", "TEXT")):
+                              ("baseline", "INTEGER DEFAULT 0"), ("details_at", "TEXT"),
+                              ("stage", "TEXT"), ("stage_at", "TEXT"), ("remind_at", "TEXT"), ("reminded_at", "TEXT")):
                 if col not in cols:
                     c.execute(f"ALTER TABLE offers ADD COLUMN {col} {decl}")
             run_cols = {r[1] for r in c.execute("PRAGMA table_info(runs)")}
@@ -337,9 +351,72 @@ class DB:
         uids = self.duplicates_of(uid) or [uid]
         ts = now_iso()
         with self.conn() as c:
+            already = c.execute("SELECT status FROM offers WHERE uid=?", (uid,)).fetchone()
             c.executemany("UPDATE offers SET status=?, status_at=? WHERE uid=?",
                           [(status, ts, u) for u in uids])
+            if status != "applied":  # plus une candidature : plus d'étape ni de rappel
+                c.executemany("UPDATE offers SET stage=NULL, stage_at=NULL, remind_at=NULL, reminded_at=NULL "
+                              "WHERE uid=?", [(u,) for u in uids])
+        if status == "applied" and not (already and already["status"] == "applied"):
+            self.set_stage(uid, "sent")
         return uids
+
+    # ── Suivi des candidatures ───────────────────────────────
+    def _group(self, uid: str) -> list[str]:
+        return self.duplicates_of(uid) or [uid]
+
+    def set_stage(self, uid: str, stage: str) -> None:
+        """Change l'étape d'une candidature (et de ses copies) et programme le rappel suivant."""
+        if stage not in STAGES:
+            raise ValueError(stage)
+        days = self.follow_up_days if stage in ("sent", "followed") else STAGE_REMINDER[stage]
+        remind = (date.today() + timedelta(days=days)).isoformat() if days else None
+        ts = now_iso()
+        with self.conn() as c:
+            c.executemany("UPDATE offers SET stage=?, stage_at=?, remind_at=?, reminded_at=NULL, "
+                          "status_at=CASE WHEN status='applied' THEN status_at ELSE ? END, status='applied' WHERE uid=?",
+                          [(stage, ts, remind, ts, u) for u in self._group(uid)])
+
+    def set_reminder(self, uid: str, day: str | None) -> None:
+        """Rappel à une date précise (AAAA-MM-JJ), ou aucun."""
+        with self.conn() as c:
+            c.executemany("UPDATE offers SET remind_at=?, reminded_at=NULL WHERE uid=? AND status='applied'",
+                          [(day, u) for u in self._group(uid)])
+
+    def remind_in(self, uid: str, days: int) -> None:
+        self.set_reminder(uid, (date.today() + timedelta(days=days)).isoformat())
+
+    def due_reminders(self) -> list[dict[str, Any]]:
+        """Candidatures à relancer aujourd'hui, une seule ligne par offre publiée plusieurs fois."""
+        with self.conn() as c:
+            rows = [dict(r) for r in c.execute(
+                f"SELECT {_LIST_COLS} FROM offers WHERE status='applied' AND remind_at IS NOT NULL "
+                "AND remind_at <= ? AND reminded_at IS NULL ORDER BY remind_at", (date.today().isoformat(),))]
+        out, seen = [], set()
+        for r in rows:
+            if r["uid"] not in seen:
+                seen.update(self._group(r["uid"]))
+                out.append(r)
+        return out
+
+    def mark_reminded(self, uid: str) -> None:
+        with self.conn() as c:
+            c.executemany("UPDATE offers SET reminded_at=? WHERE uid=?",
+                          [(date.today().isoformat(), u) for u in self._group(uid)])
+
+    def all_uids(self) -> list[str]:
+        with self.conn() as c:
+            return [r[0] for r in c.execute("SELECT uid FROM offers")]
+
+    def choices(self) -> list[dict[str, Any]]:
+        """Tes choix (titre, statut), une fois par titre : les copies d'une offre ne comptent pas double."""
+        with self.conn() as c:
+            rows = c.execute("SELECT title, status FROM offers WHERE status!='new' ORDER BY status_at").fetchall()
+        out: dict[str, dict[str, Any]] = {}
+        for r in rows:
+            words = " ".join(sorted(words_of(r["title"])))
+            out[words or r["title"]] = dict(r)
+        return list(out.values())
 
     def duplicate_rows_of(self, uid: str) -> list[dict[str, Any]]:
         """L'offre et ses copies (même poste publié par plusieurs sources), voir listing.group_rows."""
@@ -382,11 +459,12 @@ class DB:
 
     def listing(self, *, q: str = "", status: str = "", source: str = "", country: str = "", zone: str = "",
                 min_score: int = 0, only_new_days: int = 0, include_inactive: bool = False,
-                include_elsewhere: bool = False,
+                include_elsewhere: bool = False, contract: str = "",
                 sort: str = "score", limit: int = 100, offset: int = 0) -> dict[str, Any]:
         """Offres à afficher. zone : '' ou 'all' = partout, 'targets'/'asie' = tes destinations, sinon une zone.
         SQLite filtre (statut, note, source, pays, nouveauté) ; Python cherche le texte, regroupe les
-        copies d'une même offre et compte par zone (voir listing.py). Renvoie rows, total, zones, total_all."""
+        copies d'une même offre et compte par zone (voir listing.py). Renvoie rows, total, zones, total_all, local.
+        contract : 'vie' ou 'local' pour n'afficher que ceux-là ; `local` compte les contrats locaux écartés."""
         where, args = ["1=1"], []
         if not include_inactive:
             where.append("active=1")
@@ -409,8 +487,15 @@ class DB:
             args.append(f"-{int(only_new_days)} days")
         with self.conn() as c:
             rows = [dict(r) for r in c.execute(f"SELECT {_LIST_COLS} FROM offers WHERE {' AND '.join(where)}", args)]
+        for r in rows:
+            r["contract"] = contract_of(r)
+        local = [r for r in rows if r["contract"] == "local"]
+        n_local = len(listing.build_with_total(local, q=q, zone=zone, places=self.place_words)[0]) if local else 0
+        if contract:
+            rows = [r for r in rows if r["contract"] == contract]
         shown, zones, total_all = listing.build_with_total(rows, q=q, zone=zone, sort=sort, places=self.place_words)
-        return {"rows": shown[offset:offset + limit], "total": len(shown), "zones": zones, "total_all": total_all}
+        return {"rows": shown[offset:offset + limit], "total": len(shown), "zones": zones, "total_all": total_all,
+                "local": n_local}
 
     def search(self, **kw: Any) -> tuple[list[dict[str, Any]], int]:
         res = self.listing(**kw)
@@ -457,8 +542,8 @@ class DB:
         """Clôture les scans restés ouverts (ok IS NULL) après un redémarrage ou un crash."""
         with self.conn() as c:
             cur = c.execute(
-                "UPDATE runs SET finished_at=?, ok=0, error='Scan interrompu (redémarrage)' WHERE ok IS NULL",
-                (now_iso(),),
+                "UPDATE runs SET finished_at=?, ok=0, error=? WHERE ok IS NULL",
+                (now_iso(), INTERRUPTED),
             )
             return cur.rowcount
 
@@ -468,6 +553,14 @@ class DB:
                 SELECT r.* FROM runs r
                 JOIN (SELECT source, MAX(id) AS id FROM runs GROUP BY source) m ON m.id = r.id
                 ORDER BY r.source""").fetchall()
+
+    def failures_in_a_row(self, source: str) -> int:
+        """Échecs consécutifs d'une source, sans compter les scans coupés par un redémarrage."""
+        with self.conn() as c:
+            return c.execute(
+                "SELECT COUNT(*) FROM runs WHERE source=? AND ok=0 AND COALESCE(error,'')!=? "
+                "AND id > COALESCE((SELECT MAX(id) FROM runs WHERE source=? AND ok=1), 0)",
+                (source, INTERRUPTED, source)).fetchone()[0]
 
     def last_ok_runs(self) -> dict[str, sqlite3.Row]:
         """Dernier scan réussi de chaque source (pour « mis à jour il y a… » et la durée d'un scan)."""

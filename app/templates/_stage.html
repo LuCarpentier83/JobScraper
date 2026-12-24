@@ -1,0 +1,10 @@
+<form method="post" action="/offre/{{ o.uid | quote_uid }}/etape" class="stage-form{{ ' overdue' if o.overdue }}" data-autosubmit>
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ here }}">
+  <label><span>Étape</span>
+    <select name="stage">{% for k, l in stages.items() %}<option value="{{ k }}" {{ 'selected' if k == (o.stage or 'sent') }}>{{ l }}</option>{% endfor %}</select>
+  </label>
+  <label><span>{{ 'À relancer depuis le' if o.overdue else 'Me rappeler le' }}</span>
+    <input type="date" name="remind_at" value="{{ o.remind_at or '' }}">
+  </label>
+  <noscript><button class="btn small" type="submit">Enregistrer</button></noscript>
+</form>

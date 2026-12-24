@@ -21,7 +21,10 @@ Auto-hébergé, 100 % configurable, pour **tous les métiers** et **toutes les r
 - **Sources VIE intégrées & scrapers dynamiques** : 7 packs activables en un clic (portails VIE officiels + grands groupes qui recrutent en VIE) + ajout/suppression à chaud de n'importe quelle entreprise (`SmartRecruiters`, `Greenhouse`, `Workable`, `Workday`, `Phenom`, `HTML`).
 - **Scoring transparent (0–100)** : chaque offre VIE affiche le détail exact de sa note (« Pourquoi 82/100 ? »), l'indemnité mensuelle VIE (lue ou estimée selon le barème pays) et regroupe automatiquement les doublons publiés sur plusieurs sites.
 - **Alertes Telegram configurables dans l'UI** : alertes immédiates sur les meilleures offres, résumé quotidien à l'heure de ton choix, collage du token BotFather et **détection automatique du Chat ID en 1 clic**.
-- **Suivi de candidatures** : favoris, candidatures datées, masquage avec annulation, notes personnelles, interface légère et responsive (clair/sombre, sans framework JS).
+- **Boutons Telegram** : ⭐ favori, ✅ postulé, 🙈 masquer directement sous chaque alerte ; message si une source tombe en panne (3 échecs d'affilée) et quand elle revient.
+- **Contrats locaux à part** : les offres des chambres de commerce qui ne sont pas des VIE sont étiquetées, hors de la liste par défaut et sans alerte.
+- **Notes qui apprennent** : dès 5 offres gardées et 5 masquées, tes choix ajustent les notes (±10 au plus, expliqué dans le détail).
+- **Suivi de candidatures** : favoris, candidatures datées, étapes (envoyée, relancée, entretien, proposition, refus), rappel Telegram après 10 jours, masquage avec annulation, notes personnelles, interface légère et responsive (clair/sombre, sans framework JS).
 
 > Au premier lancement, les offres VIE déjà en ligne sont indexées sans spammer : tu reçois un unique message de bienvenue avec le top actuel. Seules les nouvelles offres déclenchent ensuite des alertes.
 
@@ -103,7 +106,7 @@ Pour que Docker et l'application démarrent automatiquement dès l'allumage de l
 
 ## 5. Accès distant & sécurité
 
-L'interface n'a **pas de compte utilisateur** (protection CSRF active sur toutes les actions). Par défaut, `docker-compose.yml` n'écoute que sur **`127.0.0.1:8000`** (ta machine locale uniquement).
+L'interface n'a **pas de compte utilisateur** (protection CSRF active sur toutes les actions). Seuls les **Réglages** demandent, une fois par appareil, un code à 6 chiffres reçu sur Telegram (ou lu dans `docker compose logs app` sans Telegram). Par défaut, `docker-compose.yml` n'écoute que sur **`127.0.0.1:8000`** (ta machine locale uniquement).
 
 - **Option A — Tailscale (recommandée, gratuite, sans ouvrir de port)** : installe [Tailscale](https://tailscale.com/download) sur ta machine et ton téléphone, puis lance `tailscale serve 8000` (HTTPS privé sur ton tailnet) ou définis `BIND_HOST=100.x.y.z` dans `.env`. Renseigne l'adresse dans **Lien public** (onglet **Réglages**) pour les liens Telegram.
 - **Option B — Cloudflare Tunnel** : tunnel HTTPS sans ouverture de port (`COOKIE_SECURE=true` dans `.env` + Cloudflare Access recommandé).
@@ -143,6 +146,8 @@ app/
 ├── main.py          # Interface web (/ , /suivi, /sources, /reglages, /setup) + planificateur
 ├── presets.py       # Presets métiers, régions mondiales, packs de sources & build_config
 ├── scoring.py       # Notation transparente 0–100 et matching géographique FR/EN
+├── learning.py      # Ajustement des notes d'après tes favoris et offres masquées
+├── telegram_bot.py  # Boutons sous les alertes Telegram
 ├── listing.py       # Recherche plein texte, filtres et déduplication inter-sources
 ├── db.py            # SQLite (offres, runs, app_config, presets)
 ├── config.py        # Chargement .env / config.yaml / SQLite + validation stricte

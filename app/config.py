@@ -190,6 +190,11 @@ class Settings:
         return "elsewhere_digest_min_score" in self.alerts
 
     @property
+    def alert_local(self) -> bool:
+        """Alerter aussi sur les contrats locaux (chambres de commerce), qui ne sont pas des VIE."""
+        return bool(self.alerts.get("local_contracts", False))
+
+    @property
     def elsewhere_digest_min_score(self) -> int | None:
         """Seuil du résumé pour les offres hors de tes destinations (None = jamais)."""
         if "elsewhere_digest_min_score" in self.alerts:

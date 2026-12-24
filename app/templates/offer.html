@@ -21,6 +21,7 @@
           <span class="company">{{ brand_label }}</span>
           <div class="detail-meta-top">
             {% if o.place %}<span class="place"><svg class="i pin" aria-hidden="true"><use href="#i-pin"/></svg>{{ o.place }}</span>{% endif %}
+            {% if o.contract == 'local' %}<span class="pill pill-local">Contrat local, pas un VIE</span>{% endif %}
             {% if o.zone %}<span class="pill zone-badge z{{ loop_zone_index(o.zone) }}">{{ o.zone }}</span>{% endif %}
             {% if o.published_from %}<span class="muted small">Publiée depuis {{ o.published_from }}</span>{% endif %}
           </div>
@@ -72,6 +73,7 @@
           {% endfor %}
         </div>
       </div>
+      {% if o.status == 'applied' %}{% include "_stage.html" %}{% endif %}
       {% if o.status in ('saved', 'applied') and o.status_at %}<p class="muted small status-when">{{ 'Postulé' if o.status == 'applied' else 'En favori' }} depuis le {{ o.status_at | local_dt('%d/%m/%Y') }}</p>{% endif %}
     </section>
 

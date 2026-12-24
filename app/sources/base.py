@@ -5,6 +5,7 @@ import asyncio
 import re
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+from html import unescape
 from typing import Any, AsyncIterator
 
 import httpx
@@ -32,11 +33,27 @@ def looks_like_vie(*texts: str | None) -> bool:
     return False
 
 
+def contract_of(o: Any) -> str:
+    """« vie », ou « local » : poste d'une page HTML (chambre de commerce) qui ne parle nulle part de VIE.
+    Business France et iAgora ne publient que des VIE ; les sites carrières sont déjà filtrés sur leur titre."""
+    o = dict(o)
+    if o.get("kind") == "html" and not looks_like_vie(o.get("title"), o.get("description")):
+        return "local"
+    return "vie"
+
+
 def clean(text: Any) -> str | None:
     if text is None:
         return None
     s = re.sub(r"\s+", " ", str(text)).strip(" -– ")
     return s or None
+
+
+def tidy(text: str | None) -> str | None:
+    """Répare un texte mal publié : « &nbsp; » ou « &amp; » affichés tels quels, parenthèses vides."""
+    if not text:
+        return text
+    return re.sub(r"\s*\(\s*\)", "", unescape(text).replace("\xa0", " ")).strip()
 
 
 def strip_html(html: str | None) -> str | None:
@@ -134,6 +151,8 @@ class Source:
             "tags": [], "candidates": None, "views": None, "pay": None, "raw": {},
         }
         o.update(kw)
+        # après le calcul de external_id : l'identifiant d'une offre déjà connue ne change pas
+        o["title"], o["description"] = tidy(o["title"]), tidy(o["description"])
         return o
 
     # Complément des offres déjà connues, quelques-unes par scan (voir Runner.backfill_details) :

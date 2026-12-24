@@ -28,6 +28,9 @@ alerts:
   # Mets un score (ex. 60) pour recevoir les très bonnes dans le résumé du matin ;
   # il faut alors aussi retirer « exclude: true » de la zone « Ailleurs » plus bas.
   elsewhere_digest_min_score: null
+  # Contrats locaux des chambres de commerce (pas des VIE) : visibles sur le site, sans alerte.
+  # Mets true pour les recevoir aussi sur Telegram.
+  local_contracts: false
 
 profile:
   # ── Métier : logiciel (y compris proche du matériel), embarqué, IA, robotique côté code, data ──
@@ -157,6 +160,7 @@ profile:
     "support applicatif": -12
     "IT support": -12
     "helpdesk": -15
+    "field service": -15
     #   hors métier
     "ERP": -15
     "SAP": -15

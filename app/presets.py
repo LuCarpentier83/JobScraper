@@ -958,6 +958,84 @@ def build_config(
     }
 
 
+def config_from_selection(db: Any, sel: dict[str, Any], raw: dict[str, Any]) -> dict[str, Any]:
+    """Configuration que produirait cette sélection de Réglages, sans personnalisation."""
+    prof = raw.get("profile") or {}
+    return build_config(
+        db, domains=sel.get("domains") or [], sub_domains=sel.get("sub_domains") or [],
+        region_levels=sel.get("region_levels") or {}, extra_keywords=sel.get("extra_keywords") or [],
+        avoid_keywords=sel.get("avoid_keywords") or [], priority_cities=sel.get("priority_cities") or [],
+        excluded_countries=sel.get("excluded_countries") or [], worldwide=bool(sel.get("worldwide")),
+        duration_min=sel.get("duration_min"), duration_max=sel.get("duration_max"),
+        alert_mode=sel.get("alert_mode") or "balanced", source_packs=sel.get("source_packs"),
+        custom_sources=sel.get("custom_sources") or [],
+        preserve_cities_excluded=prof.get("cities_excluded"), preserve_companies=prof.get("companies"))
+
+
+def _zone_id(z: dict[str, Any]) -> str | None:
+    """Ce qu'une destination représente dans Réglages : une région, les villes prioritaires, le reste du monde.
+    None = zone écrite à la main, que Réglages ne connaît pas."""
+    if z.get("default"):
+        return "default"
+    label = z.get("label") or ""
+    if label in ("Villes prioritaires", "Singapour / Bangkok"):
+        return "cities"
+    return next((r["id"] for r in BUILTIN_REGIONS if r["name"] == label), None) or _LEGACY_REGION_LABELS.get(label)
+
+
+def merge_config(current: dict[str, Any], base: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
+    """Applique à la configuration actuelle seulement ce qui a été changé dans Réglages.
+
+    base = ce que donnait la page avant modification, new = ce qu'elle donne maintenant. Tout ce qui est
+    identique dans les deux n'a pas été touché : on garde alors la valeur actuelle, réglée à la main ou non."""
+    out = copy.deepcopy(current)
+    out.pop("needs_setup", None)
+    for k in ("scan_interval_minutes", "digest_time", "stale_days", "ui_selection"):
+        out[k] = new[k]
+    alerts = dict(out.get("alerts") or {})
+    alerts.update({k: v for k, v in new["alerts"].items() if v != base["alerts"].get(k)})
+    out["alerts"] = alerts
+
+    prof = dict(out.get("profile") or {})
+    pb, pn = base["profile"], new["profile"]
+    gone = set(pb["domain_keywords"]) - set(pn["domain_keywords"])
+    kept = [k for k in prof.get("domain_keywords") or [] if k not in gone]
+    prof["domain_keywords"] = kept + [k for k in pn["domain_keywords"] if k not in pb["domain_keywords"] and k not in kept]
+    kws = {k: v for k, v in (prof.get("keywords") or {}).items() if k in pn["keywords"] or k not in pb["keywords"]}
+    kws.update({k: v for k, v in pn["keywords"].items() if pb["keywords"].get(k) != v})
+    prof["keywords"] = kws
+    for k in ("off_domain_points", "duration_min", "duration_max", "countries_excluded"):
+        if pn.get(k) != pb.get(k):
+            prof[k] = pn.get(k)
+
+    before = {_zone_id(z): z for z in pb["destinations"]}
+    after = {_zone_id(z): z for z in pn["destinations"]}
+    zones: list[dict[str, Any]] = []
+    present = set()
+    for z in prof.get("destinations") or []:
+        zid = _zone_id(z)
+        present.add(zid)
+        if zid is None or before.get(zid) == after.get(zid):
+            zones.append(z)
+        elif zid not in after:
+            continue
+        elif zid in ("cities", "default"):
+            zones.append(after[zid])
+        else:  # seule la priorité d'une région se change dans Réglages
+            zones.append({**z, "points": after[zid]["points"]})
+    for zid, z in after.items():
+        if zid not in present and before.get(zid) != z:
+            zones.insert(0 if zid == "cities" else len(zones) - any(x.get("default") for x in zones), z)
+    prof["destinations"] = zones
+    out["profile"] = prof
+
+    b_names, n_names = {s["name"] for s in base["sources"]}, {s["name"] for s in new["sources"]}
+    sources = [s for s in out.get("sources") or [] if s and not (s.get("name") in b_names and s.get("name") not in n_names)]
+    have = {s.get("name") for s in sources}
+    out["sources"] = sources + [s for s in new["sources"] if s["name"] not in b_names and s["name"] not in have]
+    return out
+
+
 def fresh_ui_selection(db: Any) -> dict[str, Any]:
     """Sélection neutre pour le premier lancement (/setup sur base neuve)."""
     packs = [p["id"] for p in db.list_presets("source_pack") if p["data"].get("default_enabled", True)]

@@ -10,7 +10,24 @@ from urllib.parse import quote, urlparse
 
 import httpx
 
+from .sources.base import contract_of
+
 log = logging.getLogger("vie.notify")
+
+
+class _HideToken(logging.Filter):
+    """httpx écrit chaque adresse appelée dans les logs, or celles de Telegram contiennent le token du bot."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        msg = record.getMessage()
+        if "api.telegram.org" in msg:
+            if "/getUpdates" in msg:
+                return False  # une ligne par minute, sans intérêt
+            record.msg, record.args = re.sub(r"/bot[^/]+/", "/bot***/", msg), ()
+        return True
+
+
+logging.getLogger("httpx").addFilter(_HideToken())
 TG = "https://api.telegram.org/bot{token}/{method}"
 MAX_LEN = 3900  # limite Telegram : 4096 caractères
 
@@ -85,6 +102,8 @@ def format_offer(o: Any, app_url: str = "", long: bool = True) -> str:
         if o["candidates"] is not None:
             meta.append(f"{o['candidates']} candidats")
         meta.append(_e(o["source"]))
+        if contract_of(o) == "local":
+            meta.append("contrat local, pas un VIE")
         lines.append("<i>" + " · ".join(meta) + "</i>")
     links = []
     offer_link = safe_url(o["url"])
@@ -108,7 +127,12 @@ class Telegram:
     def enabled(self) -> bool:
         return bool(self.token and self.chat_id)
 
-    async def send(self, text: str) -> bool:
+    async def call(self, method: str, payload: dict[str, Any], timeout: float = 20) -> httpx.Response:
+        """Appel direct à l'API Telegram ; les erreurs réseau remontent à l'appelant."""
+        async with httpx.AsyncClient(timeout=timeout, transport=self.transport) as c:
+            return await c.post(TG.format(token=self.token.strip(), method=method), json=payload)
+
+    async def send(self, text: str, buttons: list[list[dict[str, str]]] | None = None, silent: bool = False) -> bool:
         if not self.enabled:
             log.info("Telegram non configuré, message ignoré : %s", text[:80])
             return False
@@ -116,11 +140,13 @@ class Telegram:
             log.error("Token Telegram invalide (caractères interdits)")
             return False
         try:
-            async with httpx.AsyncClient(timeout=20, transport=self.transport) as c:
-                r = await c.post(TG.format(token=self.token.strip(), method="sendMessage"), json={
-                    "chat_id": self.chat_id, "text": text[:4096], "parse_mode": "HTML",
-                    "disable_web_page_preview": True,
-                })
+            payload: dict[str, Any] = {"chat_id": self.chat_id, "text": text[:4096], "parse_mode": "HTML",
+                                       "disable_web_page_preview": True}
+            if buttons:
+                payload["reply_markup"] = {"inline_keyboard": buttons}
+            if silent:
+                payload["disable_notification"] = True
+            r = await self.call("sendMessage", payload)
         except (httpx.HTTPError, httpx.InvalidURL) as e:
             log.error("Telegram erreur réseau : %s", type(e).__name__)
             return False
@@ -128,6 +154,19 @@ class Telegram:
             log.error("Telegram %s : %s", r.status_code, r.text[:300])
             return False
         return True
+
+    async def send_cards(self, header: str, cards: Iterable[tuple[str, list[dict[str, str]]]],
+                         per_message: int = 8) -> bool:
+        """Comme send_chunks, avec sous chaque message une rangée de boutons par offre qu'il contient."""
+        msg, rows, ok = header, [], True
+        for text, row in cards:
+            if rows and (len(msg) + len(text) + 2 > MAX_LEN or len(rows) >= per_message):
+                ok &= await self.send(msg, rows)
+                msg, rows = "", []
+            msg = f"{msg}\n\n{text}" if msg else text
+            if row:
+                rows.append(row)
+        return await self.send(msg, rows) and ok
 
     async def send_chunks(self, header: str, blocks: Iterable[str]) -> bool:
         """Regroupe plusieurs blocs dans le moins de messages possible."""
