@@ -269,7 +269,7 @@ def test_full_pipeline(settings, monkeypatch):
     assert res[0]["new"] == 2
     assert len(sent) == 1 and "COMPUTER VISION" in sent[0] and "ne pas rater" in sent[0]
     assert "MUNICH" not in sent[0]           # hors de tes destinations : pas d'alerte
-    assert db.get_offer("Business France:1")["active"] == 0
+    assert db.get_offer("Business France:1")["active"] == 1   # une seule absence : gardée
     # la page de détail a complété la nouvelle offre, indemnité comprise
     assert db.get_offer("Business France:999")["published_at"] == "2026-12-12"
     assert db.get_offer("Business France:999")["pay"] == 2950.12
@@ -284,6 +284,7 @@ def test_full_pipeline(settings, monkeypatch):
                                    excerpt="Vision...")
     sent.clear()
     asyncio.run(runner.scan_all())
+    assert db.get_offer("Business France:1")["active"] == 0   # deuxième absence d'affilée : retirée
     assert sent == []
     assert db.get_offer("Business France:999")["published_at"] == "2026-12-12"
     assert db.get_offer("Business France:999")["pay"] == 2960.0

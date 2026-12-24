@@ -28,6 +28,7 @@ SITE = "https://mon-vie-via.businessfrance.fr"
 SEARCH_URL = SITE + "/offres/recherche"
 CARD = "figcaption.offer-content"
 MORE_BUTTON = "a.see-more-btn"
+SEARCH_API = "/api/Offers/search"      # appelée par la page à chaque « Voir plus »
 BLOCKED_RESOURCES = {"image", "font", "media"}
 
 # Lit toutes les cartes affichées (textContent : la casse d'origine, pas celle imposée par le CSS)
@@ -93,6 +94,7 @@ class BusinessFranceSource(Source):
     # Le site limite son API (~100 requêtes/min, puis 429) : une seconde entre deux
     # « Voir plus », et en cas de blocage on attend avant de réessayer.
     click_pause = 1.0
+    more_timeout = 20.0
     retry_waits = (30, 60, 90)
     detail_pause = 1.0
     detail_retry_wait = 30
@@ -209,7 +211,20 @@ class BusinessFranceSource(Source):
         except ImportError as e:  # pragma: no cover
             raise SourceError("Playwright n'est pas installé (pip install playwright && playwright install chromium)") from e
 
+        end = asyncio.Event()   # le site a répondu « 0 offre » : tout est lu
+
+        async def on_response(r: Any) -> None:
+            if SEARCH_API not in r.url or r.status != 200:
+                return
+            try:
+                data = await r.json()
+            except Exception:  # réponse illisible ou page déjà fermée
+                return
+            if isinstance(data, dict) and data.get("result") == []:
+                end.set()
+
         async with self._browser_page() as page:
+            page.on("response", on_response)
             await page.goto(SEARCH_URL, wait_until="domcontentloaded", timeout=60_000)
             try:
                 await page.wait_for_selector(CARD, timeout=30_000)
@@ -219,27 +234,34 @@ class BusinessFranceSource(Source):
             m = TOTAL_RE.search(await page.inner_text("body"))
             total = int(re.sub(r"\D", "", m.group(1))) if m else None
 
+            async def click_more(button: Any, n: int) -> bool | None:
+                await button.first.click(timeout=15_000)
+                deadline = asyncio.get_running_loop().time() + self.more_timeout
+                while asyncio.get_running_loop().time() < deadline:
+                    if await page.locator(CARD).count() > n:
+                        return True
+                    if end.is_set():
+                        return None
+                    await asyncio.sleep(0.2)
+                return False
+
             async def show_more(n: int) -> bool | None:
-                """Clique sur « Voir plus » : True si de nouvelles cartes sont apparues,
-                False si rien n'est venu (site qui freine), None s'il n'y a plus de bouton."""
+                """Clique sur « Voir plus » : True si de nouvelles cartes sont apparues, False si rien
+                n'est venu (site qui freine), None si tout est lu. Le bouton reste affiché même à la fin :
+                c'est la réponse « 0 offre » du site qui fait foi."""
                 button = page.locator(MORE_BUTTON)
                 if not await button.count():
                     return None
                 try:
-                    await button.first.click(timeout=15_000)
-                    await page.wait_for_function(
-                        f"document.querySelectorAll('{CARD}').length > {n}", timeout=20_000)
-                    return True
-                except PwTimeout:
-                    if await self._dismiss_cookies(page):
-                        try:
-                            await button.first.click(timeout=15_000)
-                            await page.wait_for_function(
-                                f"document.querySelectorAll('{CARD}').length > {n}", timeout=20_000)
-                            return True
-                        except PwTimeout:
-                            return False
-                    return False
+                    grew = await click_more(button, n)
+                except PwTimeout:  # clic impossible : bouton recouvert
+                    grew = False
+                if grew is False and await self._dismiss_cookies(page):
+                    try:
+                        return await click_more(button, n)
+                    except PwTimeout:
+                        return False
+                return grew
 
             for _ in range(self.max_clicks):
                 n = await page.locator(CARD).count()
@@ -249,11 +271,16 @@ class BusinessFranceSource(Source):
                 for wait in self.retry_waits if grew is False else ():
                     log.info("Business France : le site freine (%d offres lues), pause de %d s", n, wait)
                     await asyncio.sleep(wait)
-                    if grew := await show_more(n):
+                    grew = await show_more(n)
+                    if grew is not False:
                         break
                 if not grew:
                     break
                 await asyncio.sleep(self.click_pause)
+            n = await page.locator(CARD).count()
+            if end.is_set() and total is not None and n < total:
+                log.info("Business France : fin de liste à %d offres sur %d annoncées "
+                         "(paquet sauté pendant un ralentissement ?)", n, total)
             cards = await page.evaluate(JS_CARDS, CARD)
         return cards, total
 

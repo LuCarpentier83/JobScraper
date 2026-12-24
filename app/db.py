@@ -49,7 +49,8 @@ CREATE TABLE IF NOT EXISTS offers (
     stage          TEXT,                       -- étape de la candidature (voir STAGES)
     stage_at       TEXT,
     remind_at      TEXT,                       -- prochain rappel (AAAA-MM-JJ)
-    reminded_at    TEXT                        -- dernier rappel envoyé (AAAA-MM-JJ)
+    reminded_at    TEXT,                       -- dernier rappel envoyé (AAAA-MM-JJ)
+    missed         INTEGER DEFAULT 0           -- scans réussis d'affilée de sa source sans la voir
 );
 CREATE INDEX IF NOT EXISTS idx_offers_score ON offers(score DESC);
 CREATE INDEX IF NOT EXISTS idx_offers_first_seen ON offers(first_seen DESC);
@@ -94,6 +95,7 @@ STATUSES = ("new", "saved", "applied", "hidden")
 STAGES = {"sent": "📨 Envoyée", "followed": "📨 Relancée", "interview": "📅 Entretien",
           "offer": "🎉 Proposition", "rejected": "❌ Refus"}
 STAGE_REMINDER = {"sent": 10, "followed": 10, "interview": 7, "offer": None, "rejected": None}
+MISSED_LIMIT = 2   # scans réussis d'affilée sans une offre avant de la retirer
 INTERRUPTED = "Scan interrompu (redémarrage)"
 
 # Colonnes chargées pour les listes et la déduplication (sans `raw`, parfois volumineux)
@@ -124,7 +126,8 @@ class DB:
             # bases créées par une version précédente
             for col, decl in (("zone", "TEXT"), ("pay", "REAL"), ("status_at", "TEXT"),
                               ("baseline", "INTEGER DEFAULT 0"), ("details_at", "TEXT"),
-                              ("stage", "TEXT"), ("stage_at", "TEXT"), ("remind_at", "TEXT"), ("reminded_at", "TEXT")):
+                              ("stage", "TEXT"), ("stage_at", "TEXT"), ("remind_at", "TEXT"), ("reminded_at", "TEXT"),
+                              ("missed", "INTEGER DEFAULT 0")):
                 if col not in cols:
                     c.execute(f"ALTER TABLE offers ADD COLUMN {col} {decl}")
             run_cols = {r[1] for r in c.execute("PRAGMA table_info(runs)")}
@@ -195,7 +198,7 @@ class DB:
                     candidates=o.get("candidates"), views=o.get("views"), pay=o.get("pay"),
                     raw=json.dumps(o.get("raw") or {}, ensure_ascii=False, default=str),
                     score=score, score_detail=json.dumps(detail, ensure_ascii=False),
-                    active=1, last_seen=ts,
+                    active=1, last_seen=ts, missed=0,
                 )
                 if o["uid"] in existing:
                     # On n'écrase pas une info déjà connue (ex. description récupérée une fois) par du vide
@@ -294,11 +297,15 @@ class DB:
             return gone
 
     def deactivate_missing(self, source: str, seen_uids: set[str]) -> int:
+        """À appeler après un scan réussi. Une offre n'est retirée qu'au MISSED_LIMIT-ième scan d'affilée
+        sans elle : une lecture peut en sauter quelques-unes quand le site ralentit."""
         with self.conn() as c:
-            rows = c.execute("SELECT uid FROM offers WHERE source=? AND active=1", (source,)).fetchall()
-            gone = [r["uid"] for r in rows if r["uid"] not in seen_uids]
-            c.executemany("UPDATE offers SET active=0 WHERE uid=?", [(u,) for u in gone])
-            return len(gone)
+            rows = c.execute("SELECT uid, COALESCE(missed, 0) + 1 AS missed FROM offers "
+                             "WHERE source=? AND active=1", (source,)).fetchall()
+            absent = [(r["missed"], int(r["missed"] < MISSED_LIMIT), r["uid"])
+                      for r in rows if r["uid"] not in seen_uids]
+            c.executemany("UPDATE offers SET missed=?, active=? WHERE uid=?", absent)
+            return sum(not active for _, active, _ in absent)
 
     def mark(self, uids: list[str], column: str) -> None:
         assert column in ("notified_at", "digested_at")

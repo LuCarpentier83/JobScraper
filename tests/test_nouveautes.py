@@ -419,3 +419,88 @@ def test_fenetre_de_cookies_refusee(shown, clicked):
 
     assert asyncio.run(BusinessFranceSource("Business France", {})._dismiss_cookies(Page())) is bool(shown)
     assert clicks == clicked
+
+
+# ── Fin de liste et retraits ─────────────────────────────────
+class FakeSite:
+    """Page de recherche factice : `replies` donne la réponse à chaque clic (nombre d'offres, ou 429).
+    Comme sur le vrai site, un paquet refusé est sauté et le bouton reste affiché à la fin."""
+
+    def __init__(self, replies, total):
+        self.replies, self.total, self.cards, self.clicks = list(replies), total, 6, 0
+
+    def on(self, event, handler):
+        self.handler = handler
+
+    async def goto(self, *a, **k): pass
+    async def wait_for_selector(self, *a, **k): pass
+
+    async def inner_text(self, sel):
+        return f"{self.total} offres trouvées"
+
+    async def evaluate(self, js, sel):
+        return list(range(self.cards))
+
+    def locator(self, sel):
+        site = self
+
+        class Loc:
+            @property
+            def first(self):
+                return self
+
+            async def count(self):
+                return site.cards if sel == "figcaption.offer-content" else int(sel == "a.see-more-btn")
+
+            async def click(self, timeout=0):
+                site.clicks += 1
+                got = site.replies.pop(0) if site.replies else 0
+
+                class Reply:
+                    url, status = "https://api.example/api/Offers/search", 429 if got == 429 else 200
+
+                    async def json(self):
+                        return {"result": [{}] * got}
+                await site.handler(Reply())
+                site.cards += 0 if got == 429 else got
+        return Loc()
+
+
+def scrape(monkeypatch, site):
+    from contextlib import asynccontextmanager
+    src = BusinessFranceSource("Business France", {})
+    src.click_pause, src.more_timeout, src.retry_waits = 0, 0.05, (0, 0, 0)
+
+    @asynccontextmanager
+    async def page():
+        yield site
+    monkeypatch.setattr(src, "_browser_page", page)
+    return asyncio.run(src._scrape_cards())
+
+
+def test_fin_de_liste_sans_attendre(monkeypatch):
+    pytest.importorskip("playwright")
+    # un paquet refusé (429) puis sauté : 18 offres sur 24, et un seul clic suffit pour savoir que c'est fini
+    site = FakeSite([6, 429, 6, 0], total=24)
+    cards, total = scrape(monkeypatch, site)
+    assert (len(cards), total, site.clicks) == (18, 24, 4)
+    # site qui refuse tout : ce n'est pas une fin de liste, on réessaie après chaque pause
+    site = FakeSite([429] * 9, total=24)
+    assert len(scrape(monkeypatch, site)[0]) == 6 and site.clicks == 4
+    # lecture normale : on s'arrête au total, sans clic de trop
+    site = FakeSite([6, 6, 6], total=24)
+    assert len(scrape(monkeypatch, site)[0]) == 24 and site.clicks == 3
+
+
+def test_offre_retiree_apres_deux_absences(settings):
+    db = DB(settings.db_path)
+    a, b = bf(1, "DATA ENGINEER"), bf(2, "FIRMWARE ENGINEER")
+    ua, ub = add(db, settings, a), add(db, settings, b)
+    active = lambda: db.get_offer(ub)["active"]
+    assert db.deactivate_missing("Business France", {ua}) == 0 and active() == 1    # une absence : gardée
+    add(db, settings, b)                                                             # revue : compteur à zéro
+    assert db.deactivate_missing("Business France", {ua, ub}) == 0
+    assert db.deactivate_missing("Business France", {ua}) == 0 and active() == 1
+    assert db.deactivate_missing("Business France", {ua}) == 1 and active() == 0    # deux d'affilée : retirée
+    add(db, settings, b)
+    assert active() == 1
