@@ -314,51 +314,84 @@ sources:
     item_selector: "a[href*='/jobs/']"
     company: Pasqal
 
-  # Chambres de commerce françaises (réseau CCI France International) : listes publiques d'offres,
-  # surtout des contrats locaux ; on ne garde que les titres qui disent VIE. Le filtre « adapté VIE »
-  # du site et les pages de détail passent par des adresses que leur robots.txt interdit : non utilisés.
+  # Chambres de commerce françaises (réseau CCI France International) : listes publiques d'offres
+  # (contrats locaux + VIE ; require_vie_in_title: false car le titre n'indique presque jamais « VIE »,
+  # le scoring filtre ensuite automatiquement les postes hors métier).
   - name: CCI France Singapour
     type: html
     enabled: true
+    require_vie_in_title: false
     url: https://www.fccsingapore.com/recruitment/candidate/job-offers.html
-    item_selector: "a[href*='offer%5D']"
+    item_selector: "article.thumbnail-fil"
+    title_selector: "h2.title"
+    link_selector: "a[href*='offer%5D']"
+    company_selector: "strong.label-text-beta"
+    date_selector: "time"
+    description_selector: "p:last-of-type"
     company: null
     country: Singapore
   - name: CCI France Thaïlande
     type: html
     enabled: true
+    require_vie_in_title: false
     url: https://www.francothaicc.com/emploi/offres-demploi.html
-    item_selector: "a[href*='offer%5D']"
+    item_selector: "article.thumbnail-fil"
+    title_selector: "h2.title"
+    link_selector: "a[href*='offer%5D']"
+    company_selector: "strong.label-text-beta"
+    date_selector: "time"
+    description_selector: "p:last-of-type"
     company: null
     country: Thailand
   - name: CCI France Vietnam
     type: html
     enabled: true
+    require_vie_in_title: false
     url: https://www.ccifv.org/emploi/offres-demploi.html
-    item_selector: "a[href*='offer%5D']"
+    item_selector: "article.thumbnail-fil"
+    title_selector: "h2.title"
+    link_selector: "a[href*='offer%5D']"
+    company_selector: "strong.label-text-beta"
+    date_selector: "time"
+    description_selector: "p:last-of-type"
     company: null
     country: Vietnam
   - name: CCI France Corée
     type: html
     enabled: true
+    require_vie_in_title: false
     url: https://www.fkcci.com/en/emploi/offres-demploi.html
     item_selector: "main div.caption"
     title_selector: "h2.title"
     link_selector: "a"
+    date_selector: "time"
+    description_selector: "p:not(.label-group)"
     company: null
     country: South Korea
   - name: CCI France Australie
     type: html
     enabled: true
+    require_vie_in_title: false
     url: https://www.facci.com.au/recruitment/im-a-candidate.html
-    item_selector: "a[href*='offer%5D']"
+    item_selector: "article.thumbnail-fil"
+    title_selector: "h2.title"
+    link_selector: "a[href*='offer%5D']"
+    company_selector: "strong.label-text-beta"
+    date_selector: "time"
+    description_selector: "p:last-of-type"
     company: null
     country: Australia
   - name: CCI France Nouvelle-Zélande
     type: html
     enabled: true
+    require_vie_in_title: false
     url: https://www.fnzcci.org.nz/careers/candidates-job-opportunities.html
-    item_selector: "a[href*='offer%5D']"
+    item_selector: "article.thumbnail-fil"
+    title_selector: "h2.title"
+    link_selector: "a[href*='offer%5D']"
+    company_selector: "strong.label-text-beta"
+    date_selector: "time"
+    description_selector: "p:last-of-type"
     company: null
     country: New Zealand
 

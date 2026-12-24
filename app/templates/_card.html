@@ -1,28 +1,46 @@
 {% set href = o.url | safe_url %}
+{% set brand_label = (o.company | soft_case) if o.company else o.source %}
+{% set words = (brand_label or 'VW').split() %}
+{% set initials = ((words[0][0] ~ words[1][0]) if words|length > 1 else (brand_label or 'VW')[:2]) | upper %}
+{% set tone = ((brand_label | length) + (o.source | length)) % 6 %}
 <article class="card status-{{ o.status }} {{ 'inactive' if not o.active }}" data-uid="{{ o.uid }}" data-current="{{ o.status }}">
-  <a class="score {{ o.score | score_class }}" href="/offre/{{ o.uid | quote_uid }}" title="Pourquoi cette note ?">{{ o.score }}</a>
-  <div class="body">
-    <a class="title" href="/offre/{{ o.uid | quote_uid }}">{{ o.title }}</a>
-    <div class="sub">
-      {% if o.company %}<span class="company">{{ o.company | soft_case }}</span>{% endif %}
-      {% if o.place %}<span class="place">{{ o.place }}</span>{% endif %}
+  <div class="card-head">
+    <div class="card-brand">
+      <span class="avatar av-{{ tone }}" aria-hidden="true">{{ initials }}</span>
+      <div class="card-who">
+        <span class="company" title="{{ brand_label }}">{{ brand_label }}</span>
+        {% if o.place %}<span class="place"><svg class="i pin" aria-hidden="true"><use href="#i-pin"/></svg>{{ o.place }}</span>{% endif %}
+      </div>
     </div>
-    <div class="meta">
-      {% if o.zone and show_zone %}<span class="zone-badge z{{ loop_zone_index(o.zone) }}" title="{{ o.zone }}">{{ zone_short(o.zone) }}</span>{% endif %}
-      {% if o.pay_value %}<span class="pay{{ ' est' if o.pay_estimated }}" title="{{ 'Estimation : indemnité des VIE Business France dans ce pays (fixée par décret)' if o.pay_estimated else 'Indemnité mensuelle VIE' }}">{{ '≈ ' if o.pay_estimated }}{{ o.pay_value | eur }}/mois</span>{% endif %}
-      {% if o.duration %}<span>{{ o.duration }} mois</span>{% endif %}
-      {% if o.published_at %}<span>publiée le {{ o.published_at | day_month }}</span>{% endif %}
-      <span class="src">{{ o.source }}{% if o.also %} + {{ o.also | length }}{% endif %}</span>
-      {% if o.is_new %}<span class="new">nouvelle</span>{% endif %}
-      {% if not o.active %}<span class="closed">retirée</span>{% endif %}
+    <a class="score-ring {{ o.score | score_class }}" style="--p: {{ [0, [100, o.score]|min]|max }}" href="/offre/{{ o.uid | quote_uid }}" title="Score {{ o.score }}/100 — Voir le détail"><span>{{ o.score }}</span></a>
+  </div>
+
+  <div class="card-main">
+    <div class="title-row">
+      <a class="title" href="/offre/{{ o.uid | quote_uid }}">{{ o.title }}</a>
+    </div>
+    <div class="card-pills">
+      {% if o.pay_value %}<span class="pill pay{{ ' est' if o.pay_estimated }}" title="{{ 'Estimation : indemnité des VIE Business France dans ce pays (fixée par décret)' if o.pay_estimated else 'Indemnité mensuelle VIE' }}">{{ '≈ ' if o.pay_estimated }}{{ o.pay_value | eur }}/mois</span>{% endif %}
+      {% if o.zone and show_zone %}<span class="pill zone-badge z{{ loop_zone_index(o.zone) }}" title="{{ o.zone }}">{{ zone_short(o.zone) }}</span>{% endif %}
+      {% if o.duration %}<span class="pill">{{ o.duration }} mois</span>{% endif %}
+      {% if o.published_at %}<span class="pill">publiée le {{ o.published_at | day_month }}</span>{% endif %}
+      {% if o.is_new %}<span class="pill pill-new">Nouvelle</span>{% endif %}
+      {% if not o.active %}<span class="pill pill-closed">Retirée</span>{% endif %}
+    </div>
+    {% if o.note %}<p class="card-note" title="{{ o.note }}"><svg class="i" aria-hidden="true"><use href="#i-note"/></svg><span>{{ o.note[:72] }}{{ '…' if o.note|length > 72 }}</span></p>{% endif %}
+  </div>
+
+  <div class="card-foot">
+    <div class="card-foot-meta">
+      <span class="src" title="{{ 'Source : ' ~ o.source ~ (' (+ ' ~ (o.also | length) ~ ' autre(s) source(s))' if o.also else '') }}">{{ o.source }}{% if o.also %} + {{ o.also | length }}{% endif %}</span>
       {% if o.status in ('saved', 'applied') and o.status_at %}<span class="when">{{ 'postulé' if o.status == 'applied' else 'favori' }} le {{ o.status_at | local_dt('%d/%m') }}</span>{% endif %}
     </div>
-    {% if o.note %}<p class="card-note" title="{{ o.note }}"><svg class="i" aria-hidden="true"><use href="#i-note"/></svg>{{ o.note[:60] }}{{ '…' if o.note|length > 60 }}</p>{% endif %}
-  </div>
-  <div class="actions">
-    <button class="act save {{ 'on' if o.status == 'saved' }}" type="button" data-status="saved" aria-pressed="{{ 'true' if o.status == 'saved' else 'false' }}" title="Favori" aria-label="Favori"><svg class="i star" aria-hidden="true"><use href="#i-star"/></svg></button>
-    <button class="act applied {{ 'on' if o.status == 'applied' }}" type="button" data-status="applied" aria-pressed="{{ 'true' if o.status == 'applied' else 'false' }}" title="J'ai postulé" aria-label="J'ai postulé"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg></button>
-    {% if href %}<a class="act link" href="{{ href }}" target="_blank" rel="noopener noreferrer" title="Ouvrir l'offre" aria-label="Ouvrir l'offre"><svg class="i" aria-hidden="true"><use href="#i-out"/></svg></a>{% endif %}
-    <button class="act hide {{ 'on' if o.status == 'hidden' }}" type="button" data-status="hidden" aria-pressed="{{ 'true' if o.status == 'hidden' else 'false' }}" title="Masquer" aria-label="Masquer"><svg class="i" aria-hidden="true"><use href="#i-hide"/></svg></button>
+    <div class="actions">
+      <button class="act save {{ 'on' if o.status == 'saved' }}" type="button" data-status="saved" aria-pressed="{{ 'true' if o.status == 'saved' else 'false' }}" title="Favori (s)" aria-label="Favori"><svg class="i star" aria-hidden="true"><use href="#i-star"/></svg></button>
+      <button class="act applied {{ 'on' if o.status == 'applied' }}" type="button" data-status="applied" aria-pressed="{{ 'true' if o.status == 'applied' else 'false' }}" title="J'ai postulé (a)" aria-label="J'ai postulé"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg></button>
+      {% if href %}<a class="act link" href="{{ href }}" target="_blank" rel="noopener noreferrer" title="Ouvrir l'offre externe" aria-label="Ouvrir l'offre"><svg class="i" aria-hidden="true"><use href="#i-out"/></svg></a>{% endif %}
+      <span class="act-sep" aria-hidden="true"></span>
+      <button class="act hide {{ 'on' if o.status == 'hidden' }}" type="button" data-status="hidden" aria-pressed="{{ 'true' if o.status == 'hidden' else 'false' }}" title="Masquer (x)" aria-label="Masquer"><svg class="i" aria-hidden="true"><use href="#i-hide"/></svg></button>
+    </div>
   </div>
 </article>

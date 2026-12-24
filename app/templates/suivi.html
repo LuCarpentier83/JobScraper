@@ -1,19 +1,52 @@
 {% extends "base.html" %}
 {% block title %}Suivi · VIE Watch{% endblock %}
 {% block content %}
-<section class="follow">
-  <h1>Favoris <small data-count="saved">{{ saved | length }}</small></h1>
-  <div class="list" data-section="saved">
+<div class="page-head">
+  <div>
+    <span class="eyebrow">Pipeline personnel</span>
+    <h1>Suivi des candidatures</h1>
+  </div>
+  <a class="btn small" href="/?status=hidden">Voir les offres masquées →</a>
+</div>
+
+<div class="suivi-summary">
+  <a class="kpi-card kpi-saved" href="#sec-saved">
+    <span class="kpi-label"><svg class="i star" aria-hidden="true"><use href="#i-star"/></svg>Favoris</span>
+    <strong class="kpi-val" data-count="saved">{{ saved | length }}</strong>
+  </a>
+  <a class="kpi-card kpi-applied" href="#sec-applied">
+    <span class="kpi-label"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Postulé</span>
+    <strong class="kpi-val" data-count="applied">{{ applied | length }}</strong>
+  </a>
+</div>
+
+<section class="follow" id="sec-saved">
+  <div class="sec-head">
+    <h2>Favoris</h2>
+    <span class="count-pill" data-count="saved">{{ saved | length }}</span>
+  </div>
+  <div class="bento-grid{{ ' has-cards' if saved }}" data-section="saved">
     {% for o in saved %}{% include "_card.html" %}{% endfor %}
   </div>
-  <p class="empty-note muted" data-empty="saved"{{ ' hidden' if saved }}>Aucun favori pour l'instant. Touche <svg class="i star" aria-hidden="true"><use href="#i-star"/></svg> sur une offre pour la retrouver ici. <a href="/">Voir les offres</a></p>
+  <div class="empty empty-note" data-empty="saved"{{ ' hidden' if saved }}>
+    <p><b>Aucun favori pour l'instant.</b></p>
+    <p class="muted">Clique sur <svg class="i star inline-i" aria-hidden="true"><use href="#i-star"/></svg> sur une offre pour la mettre de côté et la retrouver ici.</p>
+    <a class="btn primary small" href="/">Voir les offres</a>
+  </div>
 </section>
 
-<section class="follow">
-  <h1>Postulé <small data-count="applied">{{ applied | length }}</small></h1>
-  <div class="list" data-section="applied">
+<section class="follow" id="sec-applied">
+  <div class="sec-head">
+    <h2>Postulé</h2>
+    <span class="count-pill" data-count="applied">{{ applied | length }}</span>
+  </div>
+  <div class="bento-grid{{ ' has-cards' if applied }}" data-section="applied">
     {% for o in applied %}{% include "_card.html" %}{% endfor %}
   </div>
-  <p class="empty-note muted" data-empty="applied"{{ ' hidden' if applied }}>Aucune candidature enregistrée. Touche <svg class="i" aria-hidden="true"><use href="#i-check"/></svg> sur une offre une fois ta candidature envoyée : la date est gardée.</p>
+  <div class="empty empty-note" data-empty="applied"{{ ' hidden' if applied }}>
+    <p><b>Aucune candidature enregistrée.</b></p>
+    <p class="muted">Clique sur <svg class="i inline-i" aria-hidden="true"><use href="#i-check"/></svg> sur une offre une fois ta candidature envoyée : la date est conservée.</p>
+    <a class="btn primary small" href="/">Voir les offres</a>
+  </div>
 </section>
 {% endblock %}

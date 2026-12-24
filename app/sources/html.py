@@ -30,10 +30,35 @@ class HtmlSource(Source):
                 continue
             loc_sel = self.cfg.get("location_selector")
             loc = clean(it.select_one(loc_sel).get_text(" ")) if loc_sel and it.select_one(loc_sel) else None
+            comp_sel = self.cfg.get("company_selector")
+            comp_el = it.select_one(comp_sel) if comp_sel else None
+            company = clean(comp_el.get_text(" ")) if comp_el else self.cfg.get("company", self.name)
+            date_sel = self.cfg.get("date_selector")
+            date_el = it.select_one(date_sel) if date_sel else None
+            published = None
+            if date_el is not None:
+                published = clean(date_el.get("datetime") or date_el.get_text(" "))
+            desc_sel = self.cfg.get("description_selector")
+            desc_el = it.select_one(desc_sel) if desc_sel else None
+            desc = clean(desc_el.get_text(" ")) if desc_el else None
+            if desc and company and desc.startswith(company):
+                desc = None
             key = f"{href}#{title}" if href == url else href
             ext = hashlib.sha1(key.encode()).hexdigest()[:16]
-            seen.setdefault(ext, self.offer(ext, title=title, company=self.cfg.get("company", self.name),
-                                            city=loc, country=self.cfg.get("country"), url=href, raw={"href": href}))
+            seen.setdefault(
+                ext,
+                self.offer(
+                    ext,
+                    title=title,
+                    company=company,
+                    city=loc,
+                    country=self.cfg.get("country"),
+                    published_at=published,
+                    description=desc,
+                    url=href,
+                    raw={"href": href},
+                ),
+            )
         if not items:
             raise SourceError("Aucun élément trouvé : le sélecteur 'item_selector' ne correspond plus à la page")
         return list(seen.values())

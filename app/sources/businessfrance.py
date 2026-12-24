@@ -181,6 +181,26 @@ class BusinessFranceSource(Source):
             raw={k: c.get(k) for k in ("href", "location", "meta")},
         )
 
+    COOKIE_DISMISS_SELECTORS = (
+        "#didomi-notice-disagree-button",
+        ".didomi-continue-without-agreeing",
+        "#didomi-notice-x-button",
+        "#didomi-notice-agree-button",
+    )
+
+    async def _dismiss_cookies(self, page: Any) -> bool:
+        """Ferme le bandeau cookies Didomi s'il recouvre la page et bloque les clics."""
+        for sel in self.COOKIE_DISMISS_SELECTORS:
+            loc = page.locator(sel)
+            try:
+                if await loc.count() and await loc.first.is_visible():
+                    await loc.first.click(timeout=5_000)
+                    await page.locator("#didomi-popup").wait_for(state="hidden", timeout=5_000)
+                    return True
+            except Exception:
+                continue
+        return False
+
     # ── Navigateur ───────────────────────────────────────────
     async def _scrape_cards(self) -> tuple[list[dict[str, Any]], int | None]:
         """Ouvre la recherche, affiche toutes les offres, renvoie (cartes brutes, total annoncé)."""
@@ -195,6 +215,7 @@ class BusinessFranceSource(Source):
                 await page.wait_for_selector(CARD, timeout=30_000)
             except PwTimeout as e:
                 raise SourceError("Aucune offre affichée sur la page de recherche (site modifié ?)") from e
+            await self._dismiss_cookies(page)
             m = TOTAL_RE.search(await page.inner_text("body"))
             total = int(re.sub(r"\D", "", m.group(1))) if m else None
 
@@ -210,6 +231,14 @@ class BusinessFranceSource(Source):
                         f"document.querySelectorAll('{CARD}').length > {n}", timeout=20_000)
                     return True
                 except PwTimeout:
+                    if await self._dismiss_cookies(page):
+                        try:
+                            await button.first.click(timeout=15_000)
+                            await page.wait_for_function(
+                                f"document.querySelectorAll('{CARD}').length > {n}", timeout=20_000)
+                            return True
+                        except PwTimeout:
+                            return False
                     return False
 
             for _ in range(self.max_clicks):

@@ -1,32 +1,96 @@
 {% extends "base.html" %}
 {% block content %}
-{# Ligne d'état : quand la liste a été mise à jour, et de quoi l'actualiser #}
-<div class="scanline" data-scan data-running="{{ 1 if scan.running else 0 }}">
-  <span class="scan-text">
-    {% if scan.running %}<b class="pulse">Recherche de nouvelles offres…</b>{% if scan.source %} ({{ scan.source }}){% endif %}
-    {% elif scan.last_ok %}Mis à jour {{ scan.last_ok | ago }}
-    {% else %}Pas encore de scan réussi{% endif %}
-    {% if scan.slowed and not scan.running %}<span class="muted slowed"> · {{ scan.slowed | length }} site{{ 's' if scan.slowed|length > 1 }} carrière{{ 's' if scan.slowed|length > 1 }} freiné{{ 's' if scan.slowed|length > 1 }}{% if scan.slowed_retry %}, réessai {{ scan.slowed_retry | at_time }}{% endif %}</span>{% endif %}
-  </span>
-  <form method="post" action="/scan" class="scan-form">
-    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ here }}">
-    <button class="btn small" type="submit" {{ 'disabled' if scan.running }}><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg>Actualiser</button>
-  </form>
-</div>
+<section class="hero-bento">
+  <div class="hero-top">
+    <div>
+      <span class="eyebrow">Radar VIE · Asie-Pacifique</span>
+      <h1>Offres sélectionnées pour ton profil</h1>
+    </div>
+    <div class="scanline" data-scan data-running="{{ 1 if scan.running else 0 }}">
+      <span class="scan-status">
+        <span class="status-dot {{ 'running' if scan.running else ('ok' if scan.last_ok else 'idle') }}" aria-hidden="true"></span>
+        <span class="scan-text">
+          {% if scan.running %}<b class="pulse">Recherche de nouvelles offres…</b>{% if scan.source %} ({{ scan.source }}){% endif %}
+          {% elif scan.last_ok %}Mis à jour {{ scan.last_ok | ago }}
+          {% else %}Pas encore de scan réussi{% endif %}
+          {% if scan.slowed and not scan.running %}<span class="muted slowed"> · {{ scan.slowed | length }} site{{ 's' if scan.slowed|length > 1 }} freiné{{ 's' if scan.slowed|length > 1 }}{% if scan.slowed_retry %}, réessai {{ scan.slowed_retry | at_time }}{% endif %}</span>{% endif %}
+        </span>
+      </span>
+      <form method="post" action="/scan" class="scan-form">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ here }}">
+        <button class="btn primary small" type="submit" {{ 'disabled' if scan.running }}><svg class="i {{ 'spin' if scan.running }}" aria-hidden="true"><use href="#i-refresh"/></svg>Actualiser</button>
+      </form>
+    </div>
+  </div>
 
-{% if scan.failed %}
-<a class="alert bad" href="/sources"><b>{{ scan.failed | join(', ') }}</b> : échec du dernier scan ({{ scan.failed_at | ago }}). Détails →</a>
-{% elif scan.stale %}
-<a class="alert warn" href="/sources">Aucune mise à jour depuis {{ scan.last_ok | ago(False) }}{% if not scan.scheduler_on %} : le planificateur est arrêté{% else %} : le Mac ou le conteneur est peut-être arrêté{% endif %}. Détails →</a>
-{% endif %}
+  {% if scan.failed %}
+  <a class="alert bad" href="/sources"><span><b>{{ scan.failed | join(', ') }}</b> : échec du dernier scan ({{ scan.failed_at | ago }}).</span><span class="alert-cta">Détails →</span></a>
+  {% elif scan.stale %}
+  <a class="alert warn" href="/sources"><span>Aucune mise à jour depuis {{ scan.last_ok | ago(False) }}{% if not scan.scheduler_on %} : le planificateur est arrêté{% else %} : le PC ou le conteneur est peut-être arrêté{% endif %}.</span><span class="alert-cta">Détails →</span></a>
+  {% endif %}
 
-{# formulaire des filtres (les menus y sont rattachés par form="f") #}
-<form id="f" method="get" action="/" hidden><input type="hidden" name="zone" value="{{ f.zone }}"></form>
+  {# formulaire des filtres (les menus y sont rattachés par form="f") #}
+  <form id="f" method="get" action="/" hidden><input type="hidden" name="zone" value="{{ f.zone }}"></form>
 
-<nav class="zones" aria-label="Destinations">
-  {% if zones %}<a href="/?{{ qs(zone='asie', page='') }}" class="{{ 'on' if f.zone == 'asie' }}">Mes destinations <small>{{ zone_counts.values() | sum }}</small></a>{% endif %}
-  {% for z in zones %}<a href="/?{{ qs(zone=z, page='') }}" class="{{ 'on' if f.zone == z }}" title="{{ z }}">{{ zone_short(z) }} <small>{{ zone_counts.get(z, 0) }}</small></a>{% endfor %}
-</nav>
+  <nav class="zones" aria-label="Destinations">
+    {% if zones %}
+    <a href="/?{{ qs(zone='asie', page='') }}" class="zone-tile {{ 'on' if f.zone == 'asie' }}">
+      <span class="zone-name">Mes destinations</span>
+      <strong class="zone-num">{{ zone_counts.values() | sum }}</strong>
+    </a>
+    {% endif %}
+    {% for z in zones %}{% set zc = zone_counts.get(z, 0) %}
+    <a href="/?{{ qs(zone=z, page='') }}" class="zone-tile {{ 'on' if f.zone == z }}{{ ' zero' if zc == 0 and f.zone != z }}" title="{{ z }}">
+      <span class="zone-name">{{ zone_short(z) }}</span>
+      <strong class="zone-num">{{ zc }}</strong>
+    </a>
+    {% endfor %}
+  </nav>
+
+  <details class="filter-disclosure" open>
+    <summary class="filter-toggle">Filtres &amp; tri</summary>
+    <div class="filter-bar">
+      <div class="field">
+        <label for="f-min">Note</label>
+        <select id="f-min" name="min" form="f" aria-label="Note minimale">
+          <option value="" {{ 'selected' if not explicit_min }}>Note ≥ {{ cfg.digest_min_score }} (défaut)</option>
+          {% set levels = ([0, 35, 50, 75] + [cfg.instant_threshold]) | unique | sort %}{% for n in levels %}{% set v = n|string %}
+          <option value="{{ v }}" {{ 'selected' if explicit_min and f.min == v }}>{{ 'Toutes les notes' if n == 0 else ('Note ≥ ' ~ n ~ (' (alerte)' if n == cfg.instant_threshold else '')) }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="f-status">Statut</label>
+        <select id="f-status" name="status" form="f" aria-label="Statut">
+          {% for v, l in [('', 'Non masquées'), ('new', 'À traiter'), ('saved', 'Favoris'), ('applied', 'Postulé'), ('hidden', 'Masquées'), ('all', 'Toutes, masquées comprises')] %}
+          <option value="{{ v }}" {{ 'selected' if f.status == v }}>{{ l }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="f-sort">Tri</label>
+        <select id="f-sort" name="sort" form="f" aria-label="Tri">
+          {% for v, l in [('score', 'Meilleure note'), ('recent', 'Plus récentes')] %}
+          <option value="{{ v }}" {{ 'selected' if f.sort == v }}>{{ l }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="f-country">Pays</label>
+        <select id="f-country" name="country" form="f" aria-label="Pays">
+          <option value="">Tous les pays</option>
+          {% for c in countries %}<option value="{{ c }}" {{ 'selected' if f.country == c }}>{{ c | country_name }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="f-source">Source</label>
+        <select id="f-source" name="source" form="f" aria-label="Source">
+          <option value="">Toutes les sources</option>
+          {% for s in sources %}<option value="{{ s }}" {{ 'selected' if f.source == s }}>{{ s }}</option>{% endfor %}
+        </select>
+      </div>
+      <label class="chk"><input type="checkbox" name="new" value="1" form="f" {{ 'checked' if f.new }}><span>Nouvelles 48h</span></label>
+      <noscript><button class="btn primary" type="submit" form="f">Appliquer</button></noscript>
+    </div>
+  </details>
+</section>
 
 <div class="listbar">
   {# la note minimale par défaut se lit dans le compte ; seuls les filtres choisis deviennent des étiquettes #}
@@ -35,58 +99,34 @@
   <p class="count">{{ total }} offre{{ 's' if total != 1 }}{% if default_min %} notée{{ 's' if total != 1 }} {{ min_score }} ou plus{% endif %}{% if pages > 1 %} · page {{ page }}/{{ pages }}{% endif %}</p>
   {% if chips %}
   <ul class="active-filters" aria-label="Filtres actifs">
-    {% for label, url in chips %}<li><a href="/?{{ url }}" title="Retirer ce filtre">{{ label }}<span aria-hidden="true">✕</span><span class="sr">, retirer</span></a></li>{% endfor %}
+    {% for label, url in chips %}<li><a href="/?{{ url }}" title="Retirer ce filtre">{{ label }}<span class="x" aria-hidden="true">✕</span><span class="sr">, retirer</span></a></li>{% endfor %}
   </ul>
   {% endif %}
-  <details class="more">
-    <summary>Filtres{% if chips %} <span class="n">{{ chips | length }}</span>{% endif %}</summary>
-    <div class="filter-panel">
-      <select name="min" form="f" aria-label="Note minimale">
-        <option value="" {{ 'selected' if not explicit_min }}>Note ≥ {{ cfg.digest_min_score }} (par défaut)</option>
-        {% set levels = ([0, 35, 50, 75] + [cfg.instant_threshold]) | unique | sort %}{% for n in levels %}{% set v = n|string %}
-        <option value="{{ v }}" {{ 'selected' if explicit_min and f.min == v }}>{{ 'Toutes les notes' if n == 0 else ('Note ≥ ' ~ n ~ (' (alerte)' if n == cfg.instant_threshold else '')) }}</option>{% endfor %}
-      </select>
-      <select name="status" form="f" aria-label="Statut">
-        {% for v, l in [('', 'Non masquées'), ('new', 'À traiter'), ('saved', 'Favoris'), ('applied', 'Postulé'), ('hidden', 'Masquées'), ('all', 'Toutes, masquées comprises')] %}
-        <option value="{{ v }}" {{ 'selected' if f.status == v }}>{{ l }}</option>{% endfor %}
-      </select>
-      <select name="sort" form="f" aria-label="Tri">
-        {% for v, l in [('score', 'Meilleure note'), ('recent', 'Plus récentes')] %}
-        <option value="{{ v }}" {{ 'selected' if f.sort == v }}>{{ l }}</option>{% endfor %}
-      </select>
-      <select name="country" form="f" aria-label="Pays">
-        <option value="">Tous les pays</option>
-        {% for c in countries %}<option value="{{ c }}" {{ 'selected' if f.country == c }}>{{ c | country_name }}</option>{% endfor %}
-      </select>
-      <select name="source" form="f" aria-label="Source">
-        <option value="">Toutes les sources</option>
-        {% for s in sources %}<option value="{{ s }}" {{ 'selected' if f.source == s }}>{{ s }}</option>{% endfor %}
-      </select>
-      <label class="chk"><input type="checkbox" name="new" value="1" form="f" {{ 'checked' if f.new }}> Nouvelles (48 h)</label>
-      <noscript><button class="btn" type="submit" form="f">Appliquer</button></noscript>
-    </div>
-  </details>
 </div>
 
-<div class="list">
+<div class="bento-grid{{ ' has-cards' if rows }}">
   {% for o in rows %}{% include "_card.html" %}{% else %}
   <div class="empty">
-    {% if not scan.last_ok and scan.running %}Premier scan en cours… les offres arrivent dans quelques minutes.
+    {% if not scan.last_ok and scan.running %}
+      <p><b>Premier scan en cours…</b></p>
+      <p class="muted">Les offres arrivent dans quelques minutes.</p>
     {% elif f.q %}
-      Aucune offre ne contient « {{ f.q }} »{% if f.zone == 'asie' %} dans tes destinations{% elif f.zone != 'all' %} dans {{ f.zone }}{% endif %}.
-      {% if f.zone not in ('asie', 'all') %}<br><a href="/?{{ qs(zone='asie', page='') }}">Chercher dans toutes tes destinations</a>
-      {% elif explicit_min and min_score %}<br><a href="/?{{ qs(min='0', page='') }}">Chercher dans toutes les notes</a>{% endif %}
+      <p>Aucune offre ne contient « {{ f.q }} »{% if f.zone == 'asie' %} dans tes destinations{% elif f.zone != 'all' %} dans {{ f.zone }}{% endif %}.</p>
+      {% if f.zone not in ('asie', 'all') %}<a class="btn small" href="/?{{ qs(zone='asie', page='') }}">Chercher dans toutes tes destinations</a>
+      {% elif explicit_min and min_score %}<a class="btn small" href="/?{{ qs(min='0', page='') }}">Chercher dans toutes les notes</a>{% endif %}
     {% else %}
-      Aucune offre avec ces filtres.{% if active %} <a href="/?zone={{ f.zone }}&min=0">Retirer les filtres</a>{% endif %}
+      <p><b>Aucune offre avec ces filtres.</b></p>
+      {% if active %}<a class="btn primary small" href="/?zone={{ f.zone }}&min=0">Retirer les filtres</a>{% endif %}
     {% endif %}
   </div>
   {% endfor %}
 </div>
 
 {% if pages > 1 %}
-<nav class="pager">
-  {% if page > 1 %}<a class="btn" href="/?{{ qs(page=page-1) }}">← Précédent</a>{% endif %}
-  {% if page < pages %}<a class="btn" href="/?{{ qs(page=page+1) }}">Suivant →</a>{% endif %}
+<nav class="pager" aria-label="Pagination">
+  {% if page > 1 %}<a class="btn" href="/?{{ qs(page=page-1) }}">← Précédent</a>{% else %}<span></span>{% endif %}
+  <span class="pager-info muted">Page {{ page }} / {{ pages }}</span>
+  {% if page < pages %}<a class="btn" href="/?{{ qs(page=page+1) }}">Suivant →</a>{% else %}<span></span>{% endif %}
 </nav>
 {% endif %}
 {% endblock %}

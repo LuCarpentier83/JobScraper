@@ -4,6 +4,19 @@
   const view = new URLSearchParams(location.search).get('status') || '';
   const LABEL = { saved: 'Ajoutée aux favoris', applied: 'Marquée « postulé »', hidden: 'Offre masquée', new: 'Remise à traiter' };
 
+  // ── Bascule de thème clair / sombre ──
+  const themeBtn = document.querySelector('[data-theme-toggle]');
+  if (themeBtn) {
+    themeBtn.addEventListener('click', () => {
+      const root = document.documentElement;
+      const sysDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      const current = root.dataset.theme || (sysDark ? 'dark' : 'light');
+      const next = current === 'dark' ? 'light' : 'dark';
+      root.dataset.theme = next;
+      try { localStorage.setItem('vw-theme', next); } catch { /* privé */ }
+    });
+  }
+
   // ── Message temporaire en bas de l'écran, avec un bouton facultatif (« Annuler ») ──
   let toastEl, toastTimer;
   function toast(text, action) {
@@ -49,8 +62,8 @@
     document.querySelectorAll('[data-section]').forEach(sec => {
       const name = sec.dataset.section;
       const n = [...sec.children].filter(c => !c.hidden && !c.classList.contains('leaving')).length;
-      const count = document.querySelector(`[data-count="${name}"]`);
-      if (count) count.textContent = String(n);
+      sec.classList.toggle('has-cards', n > 0);
+      document.querySelectorAll(`[data-count="${name}"]`).forEach(el => { el.textContent = String(n); });
       const empty = document.querySelector(`[data-empty="${name}"]`);
       if (empty) empty.hidden = n > 0;
     });
@@ -111,7 +124,20 @@
     }
   });
 
-  // Notes de la page de détail : enregistrées sur place
+  // Notes de la page de détail : enregistrées sur place + Ctrl/Cmd+Entrée
+  document.querySelectorAll('form.note textarea').forEach(ta => {
+    const out = ta.closest('form.note')?.querySelector('.saved');
+    ta.addEventListener('input', () => {
+      if (out) { out.textContent = 'Modifié…'; out.classList.remove('okc'); }
+    });
+    ta.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        ta.closest('form.note')?.requestSubmit();
+      }
+    });
+  });
+
   document.addEventListener('submit', async (e) => {
     const form = e.target.closest('form.note');
     if (!form) return;
@@ -121,10 +147,14 @@
       const r = await fetch(form.action, { method: 'POST', body: new FormData(form), headers: { Accept: 'application/json' } });
       if (r.status === 403) throw new Error('Session expirée : recharge la page.');
       if (!r.ok) throw new Error("Impossible d'enregistrer, réessaie.");
-      if (out) out.textContent = 'Enregistré';
-      setTimeout(() => { if (out) out.textContent = ''; }, 2500);
+      if (out) { out.textContent = '✓ Enregistré'; out.classList.add('okc'); }
+      setTimeout(() => { if (out && out.textContent === '✓ Enregistré') out.textContent = ''; }, 2500);
     } catch (err) { toast(err.message); }
   });
+
+  // Sur mobile, replie la barre de filtres par défaut pour afficher les offres dès l'ouverture
+  const fd = document.querySelector('details.filter-disclosure');
+  if (fd && window.matchMedia('(max-width: 640px)').matches) fd.open = false;
 
   // Filtres : appliqués dès qu'on change un menu ou la case
   document.addEventListener('change', (e) => {
@@ -150,10 +180,39 @@
     if (d.scrollHeight < 640) return;
     d.classList.add('clamped');
     const b = Object.assign(document.createElement('button'), {
-      type: 'button', className: 'btn more-desc', textContent: 'Afficher toute la description',
+      type: 'button', className: 'btn small more-desc', textContent: 'Afficher toute la description',
     });
     b.addEventListener('click', () => { d.classList.remove('clamped'); b.remove(); });
     d.after(b);
+  });
+
+  // Raccourcis clavier discrets sur la liste d'offres (j/k naviguer, o/Entrée ouvrir, s/a/x statuts)
+  let focusedIdx = -1;
+  document.addEventListener('keydown', (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.target.closest('input, textarea, select, button, [contenteditable]')) return;
+    const cards = [...document.querySelectorAll('.card:not([hidden])')];
+    if (!cards.length) return;
+    if (e.key === 'j' || e.key === 'k') {
+      e.preventDefault();
+      cards.forEach(c => c.classList.remove('kb-focus'));
+      focusedIdx = e.key === 'j' ? Math.min(cards.length - 1, focusedIdx + 1) : Math.max(0, focusedIdx - 1);
+      const c = cards[focusedIdx];
+      c.classList.add('kb-focus');
+      c.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    } else if (focusedIdx >= 0 && focusedIdx < cards.length) {
+      const c = cards[focusedIdx];
+      if (e.key === 'o' || e.key === 'Enter') {
+        const link = c.querySelector('a.title');
+        if (link) { e.preventDefault(); link.click(); }
+      } else if (e.key === 's') {
+        e.preventDefault(); c.querySelector('button[data-status="saved"]')?.click();
+      } else if (e.key === 'a') {
+        e.preventDefault(); c.querySelector('button[data-status="applied"]')?.click();
+      } else if (e.key === 'x') {
+        e.preventDefault(); c.querySelector('button[data-status="hidden"]')?.click();
+      }
+    }
   });
 
   // Scan en cours : on suit son avancement, puis on propose d'afficher les nouvelles offres
@@ -174,6 +233,8 @@
       text.append(Object.assign(document.createElement('a'), { href: location.pathname + location.search, textContent: 'Afficher' }));
       document.querySelectorAll('form[action="/scan"] button').forEach(b => { b.disabled = false; });
       document.querySelectorAll('.i.spin').forEach(i => i.classList.remove('spin'));
+      const dot = box.querySelector('.status-dot');
+      if (dot) { dot.classList.remove('running'); dot.classList.add('ok'); }
     }, 10000);
   }
 })();

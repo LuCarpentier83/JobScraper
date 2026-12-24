@@ -1,66 +1,103 @@
 {% extends "base.html" %}
 {% block title %}{{ o.title }} · VIE Watch{% endblock %}
 {% block content %}
-<a class="back" href="/" data-back>← Retour</a>
-<section class="detail">
-  <div class="detail-head">
-    <span class="score big {{ o.score | score_class }}">{{ o.score }}</span>
-    <div>
+<a class="back" href="/" data-back>← Retour aux offres</a>
+
+{% if not o.active %}<div class="alert warn">Cette offre n'apparaît plus sur la source : elle a sans doute été pourvue ou retirée.</div>{% endif %}
+{% if o.active and o.unseen_days >= 2 %}<div class="alert warn">Pas revue sur {{ o.source }} depuis {{ o.unseen_days }} jours (site qui bloque les robots ?) : elle sera retirée au bout de {{ stale_days }} jours si elle ne réapparaît pas.</div>{% endif %}
+
+{% set href = o.url | safe_url %}
+{% set brand_label = (o.company | soft_case) if o.company else o.source %}
+{% set words = (brand_label or 'VW').split() %}
+{% set initials = ((words[0][0] ~ words[1][0]) if words|length > 1 else (brand_label or 'VW')[:2]) | upper %}
+{% set tone = ((brand_label | length) + (o.source | length)) % 6 %}
+
+<div class="detail-grid">
+  <div class="detail-main">
+    <section class="surface detail-hero">
+      <div class="detail-brand-row">
+        <span class="avatar lg av-{{ tone }}" aria-hidden="true">{{ initials }}</span>
+        <div class="detail-brand-info">
+          <span class="company">{{ brand_label }}</span>
+          <div class="detail-meta-top">
+            {% if o.place %}<span class="place"><svg class="i pin" aria-hidden="true"><use href="#i-pin"/></svg>{{ o.place }}</span>{% endif %}
+            {% if o.zone %}<span class="pill zone-badge z{{ loop_zone_index(o.zone) }}">{{ o.zone }}</span>{% endif %}
+            {% if o.published_from %}<span class="muted small">Publiée depuis {{ o.published_from }}</span>{% endif %}
+          </div>
+        </div>
+      </div>
       <h1>{{ o.title }}</h1>
-      <p class="sub">
-        {% if o.company %}<span class="company">{{ o.company | soft_case }}</span>{% endif %}
-        {% if o.place %}<span>{{ o.place }}</span>{% endif %}
-        {% if o.published_from %}<span class="muted">publiée depuis {{ o.published_from }}</span>{% endif %}
-      </p>
-      {% if o.zone %}<span class="zone-badge z{{ loop_zone_index(o.zone) }}">{{ o.zone }}</span>{% endif %}
-    </div>
+
+      {% if o.pay_value or o.duration or o.start_date or o.published_at %}
+      <dl class="facts">
+        {% if o.pay_value %}<div><dt>Indemnité{{ ' estimée' if o.pay_estimated }}</dt><dd class="pay-dd">{{ '≈ ' if o.pay_estimated }}{{ o.pay_value | eur(not o.pay_estimated) }} <small>/ mois</small></dd></div>{% endif %}
+        {% if o.duration %}<div><dt>Durée</dt><dd>{{ o.duration }} mois</dd></div>{% endif %}
+        {% if o.start_date %}<div><dt>Début</dt><dd>{{ o.start_date | short_date }}</dd></div>{% endif %}
+        {% if o.published_at %}<div><dt>Publiée</dt><dd>{{ o.published_at | short_date }}</dd></div>{% endif %}
+      </dl>
+      {% endif %}
+    </section>
+
+    {% if o.description %}
+    <section class="surface detail-block">
+      <h2>Description</h2>
+      <div class="desc">{{ o.description }}</div>
+      {% if o.truncated and href %}<p class="small ext-wrap"><a class="ext" href="{{ href }}" target="_blank" rel="noopener noreferrer">Lire l'offre complète sur {{ o.source }} ↗</a></p>{% endif %}
+    </section>
+    {% endif %}
+
+    {% if tags %}
+    <section class="surface detail-block">
+      <h2>{{ 'Catégorie et langues (iAgora)' if o.kind == 'iagora' else 'Mots-clés' }}</h2>
+      <div class="tags">{% for t in tags %}<span>{{ t }}</span>{% endfor %}</div>
+    </section>
+    {% endif %}
+
+    <p class="provenance muted small">
+      {{ o.source }} · repérée le {{ o.first_seen | local_dt('%d/%m/%Y à %H:%M') }}
+      {% if o.also %}<br>Aussi publiée sur {% for a in o.also %}{% set aurl = a.url | safe_url %}{% if aurl %}<a href="{{ aurl }}" target="_blank" rel="noopener noreferrer">{{ a.source }}</a>{% else %}{{ a.source }}{% endif %}{{ ', ' if not loop.last }}{% endfor %} : favori, postulé et masqué s'appliquent à toutes les copies.{% endif %}
+    </p>
   </div>
 
-  {% if o.pay_value or o.duration or o.start_date or o.published_at %}
-  <dl class="facts">
-    {% if o.pay_value %}<div><dt>Indemnité{{ ' estimée' if o.pay_estimated }}</dt><dd>{{ '≈ ' if o.pay_estimated }}{{ o.pay_value | eur(not o.pay_estimated) }} <small>/ mois</small></dd></div>{% endif %}
-    {% if o.duration %}<div><dt>Durée</dt><dd>{{ o.duration }} mois</dd></div>{% endif %}
-    {% if o.start_date %}<div><dt>Début</dt><dd>{{ o.start_date | short_date }}</dd></div>{% endif %}
-    {% if o.published_at %}<div><dt>Publiée</dt><dd>{{ o.published_at | short_date }}</dd></div>{% endif %}
-  </dl>
-  {% endif %}
+  <aside class="detail-side">
+    <section class="surface side-card">
+      <div class="detail-actions" data-uid="{{ o.uid }}" data-current="{{ o.status }}">
+        {% if href %}<a class="btn primary full" href="{{ href }}" target="_blank" rel="noopener noreferrer">Voir et postuler <svg class="i" aria-hidden="true"><use href="#i-out"/></svg></a>{% endif %}
+        <div class="status-grid">
+          {% for s, l, ic in [('saved', 'Favori', 'star'), ('applied', 'Postulé', 'check'), ('hidden', 'Masquer', 'hide')] %}
+          <form method="post" action="/offre/{{ o.uid | quote_uid }}/status">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="status" value="{{ 'new' if o.status == s else s }}">
+            <button class="btn toggle status-btn-{{ s }} {{ 'on' if o.status == s }}" type="submit" data-status="{{ s }}" aria-pressed="{{ 'true' if o.status == s else 'false' }}"><svg class="i {{ ic }}" aria-hidden="true"><use href="#i-{{ ic }}"/></svg><span>{{ l }}</span></button>
+          </form>
+          {% endfor %}
+        </div>
+      </div>
+      {% if o.status in ('saved', 'applied') and o.status_at %}<p class="muted small status-when">{{ 'Postulé' if o.status == 'applied' else 'En favori' }} depuis le {{ o.status_at | local_dt('%d/%m/%Y') }}</p>{% endif %}
+    </section>
 
-  {% if not o.active %}<div class="alert warn">Cette offre n'apparaît plus sur la source : elle a sans doute été pourvue ou retirée.</div>{% endif %}
-  {% if o.active and o.unseen_days >= 2 %}<div class="alert warn">Pas revue sur {{ o.source }} depuis {{ o.unseen_days }} jours (site qui bloque les robots ?) : elle sera retirée au bout de {{ stale_days }} jours si elle ne réapparaît pas.</div>{% endif %}
+    <section class="surface side-card">
+      <div class="score-head">
+        <span class="score-ring lg {{ o.score | score_class }}" style="--p: {{ [0, [100, o.score]|min]|max }}"><span>{{ o.score }}</span></span>
+        <div class="score-head-text">
+          <h2>Pourquoi {{ o.score }}/100 ?</h2>
+          <p class="muted small">Compatibilité avec ton profil</p>
+        </div>
+      </div>
+      <ul class="why">{% for w in why %}<li class="{{ 'pos' if w.startswith('+') and not w.startswith('+0') else ('neg' if w.startswith('-') else '') }}">{{ w }}</li>{% endfor %}</ul>
+    </section>
 
-  {% set href = o.url | safe_url %}
-  <div class="detail-actions" data-uid="{{ o.uid }}" data-current="{{ o.status }}">
-    {% if href %}<a class="btn primary" href="{{ href }}" target="_blank" rel="noopener noreferrer">Voir et postuler <svg class="i" aria-hidden="true"><use href="#i-out"/></svg></a>{% endif %}
-    {% for s, l, ic in [('saved', 'Favori', 'star'), ('applied', 'Postulé', 'check'), ('hidden', 'Masquer', 'hide')] %}
-    <form method="post" action="/offre/{{ o.uid | quote_uid }}/status">
-      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="status" value="{{ 'new' if o.status == s else s }}">
-      <button class="btn toggle {{ 'on' if o.status == s }}" type="submit" data-status="{{ s }}" aria-pressed="{{ 'true' if o.status == s else 'false' }}"><svg class="i {{ ic }}" aria-hidden="true"><use href="#i-{{ ic }}"/></svg>{{ l }}</button>
-    </form>
-    {% endfor %}
-  </div>
-  {% if o.status in ('saved', 'applied') and o.status_at %}<p class="muted small status-when">{{ 'Postulé' if o.status == 'applied' else 'En favori' }} depuis le {{ o.status_at | local_dt('%d/%m/%Y') }}</p>{% endif %}
-
-  {% if o.description %}
-  <h2>Description</h2>
-  <div class="desc">{{ o.description }}</div>
-  {% if o.truncated and href %}<p class="small"><a class="ext" href="{{ href }}" target="_blank" rel="noopener noreferrer">Lire l'offre complète sur {{ o.source }} ↗</a></p>{% endif %}
-  {% endif %}
-
-  <h2>Mes notes</h2>
-  <form method="post" action="/offre/{{ o.uid | quote_uid }}/note" class="note">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <textarea name="note" rows="4" placeholder="Contact, date de candidature, relance…">{{ o.note or '' }}</textarea>
-    <div class="note-row"><button class="btn" type="submit">Enregistrer</button><span class="saved muted small" role="status"></span></div>
-  </form>
-
-  <h2>Pourquoi {{ o.score }}/100 ?</h2>
-  <ul class="why">{% for w in why %}<li class="{{ 'pos' if w.startswith('+') and not w.startswith('+0') else ('neg' if w.startswith('-') else '') }}">{{ w }}</li>{% endfor %}</ul>
-
-  {% if tags %}<h2>{{ 'Catégorie et langues (iAgora)' if o.kind == 'iagora' else 'Mots-clés' }}</h2><div class="tags">{% for t in tags %}<span>{{ t }}</span>{% endfor %}</div>{% endif %}
-
-  <p class="provenance muted small">
-    {{ o.source }} · repérée le {{ o.first_seen | local_dt('%d/%m/%Y à %H:%M') }}
-    {% if o.also %}<br>Aussi publiée sur {% for a in o.also %}{% set aurl = a.url | safe_url %}{% if aurl %}<a href="{{ aurl }}" target="_blank" rel="noopener noreferrer">{{ a.source }}</a>{% else %}{{ a.source }}{% endif %}{{ ', ' if not loop.last }}{% endfor %} : favori, postulé et masqué s'appliquent à toutes les copies.{% endif %}
-  </p>
-</section>
+    <section class="surface side-card">
+      <h2>Mes notes</h2>
+      <form method="post" action="/offre/{{ o.uid | quote_uid }}/note" class="note">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <textarea name="note" rows="4" placeholder="Contact, date de candidature, relance…">{{ o.note or '' }}</textarea>
+        <div class="note-row">
+          <button class="btn small" type="submit">Enregistrer</button>
+          <span class="saved muted small" role="status"></span>
+          <span class="kbd-hint muted">Ctrl+Entrée</span>
+        </div>
+      </form>
+    </section>
+  </aside>
+</div>
 {% endblock %}

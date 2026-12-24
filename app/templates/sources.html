@@ -1,58 +1,122 @@
 {% extends "base.html" %}
 {% block title %}Sources · VIE Watch{% endblock %}
 {% block content %}
-<section class="panel">
-  <h1>Planning</h1>
-  <p>{% if scan.scheduler_on %}Scan toutes les <b>{{ cfg.scan_interval_minutes }} min</b>{% if next_scan %} · prochain {{ next_scan | at_time }}{% endif %}
-     {% else %}<b class="badc">Planificateur arrêté</b> : scans à la main seulement{% endif %}
-     <span data-scan data-running="{{ 1 if scan.running else 0 }}" data-reload="1">{% if scan.running %} · <b class="pulse scan-text">scan en cours{% if scan.source %} ({{ scan.source }}){% endif %}… cette page se met à jour toute seule</b>{% endif %}</span><br>
-     Résumé quotidien à <b>{{ '%02d:%02d' % cfg.digest_time }}</b> · alerte immédiate dès <b>{{ cfg.instant_threshold }}/100</b><br>
-     Telegram : {% if cfg.telegram_enabled %}<b class="okc">configuré</b>{% else %}<b class="badc">non configuré</b>{% endif %}</p>
+<div class="page-head">
+  <div>
+    <span class="eyebrow">Monitoring &amp; alertes</span>
+    <h1>Sources &amp; planning</h1>
+  </div>
+  <span data-scan data-running="{{ 1 if scan.running else 0 }}" data-reload="1">{% if scan.running %}<span class="pill-running"><span class="status-dot running" aria-hidden="true"></span><span class="scan-text">Scan en cours{% if scan.source %} ({{ scan.source }}){% endif %}…</span></span>{% endif %}</span>
+</div>
+
+<section class="surface panel">
+  <h2>Planning &amp; alertes</h2>
+  <div class="kpi-grid">
+    <div class="kpi-tile">
+      <span class="kpi-label">Planificateur</span>
+      {% if scan.scheduler_on %}
+        <strong class="kpi-val">Toutes les {{ cfg.scan_interval_minutes }} min</strong>
+        <span class="kpi-sub muted">{% if next_scan %}Prochain {{ next_scan | at_time }}{% else %}Actif{% endif %}</span>
+      {% else %}
+        <strong class="kpi-val badc">Arrêté</strong>
+        <span class="kpi-sub muted">Scans manuels uniquement</span>
+      {% endif %}
+    </div>
+    <div class="kpi-tile">
+      <span class="kpi-label">Résumé quotidien</span>
+      <strong class="kpi-val">{{ '%02d:%02d' % cfg.digest_time }}</strong>
+      <span class="kpi-sub muted">Dès {{ cfg.digest_min_score }}/100</span>
+    </div>
+    <div class="kpi-tile">
+      <span class="kpi-label">Alerte immédiate</span>
+      <strong class="kpi-val">≥ {{ cfg.instant_threshold }}/100</strong>
+      <span class="kpi-sub muted">Mes destinations</span>
+    </div>
+    <div class="kpi-tile">
+      <span class="kpi-label">Telegram</span>
+      {% if cfg.telegram_enabled %}
+        <strong class="kpi-val okc">Configuré</strong>
+        <span class="kpi-sub muted">Notifications actives</span>
+      {% else %}
+        <strong class="kpi-val badc">Non configuré</strong>
+        <span class="kpi-sub muted">Variables manquantes</span>
+      {% endif %}
+    </div>
+  </div>
   <div class="row-btns">
-    <form method="post" action="/scan"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="/sources"><button class="btn primary" {{ 'disabled' if scan.running }}>Scanner maintenant</button></form>
+    <form method="post" action="/scan"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="/sources"><button class="btn primary" {{ 'disabled' if scan.running }}><svg class="i {{ 'spin' if scan.running }}" aria-hidden="true"><use href="#i-refresh"/></svg>Scanner maintenant</button></form>
     <form method="post" action="/test-telegram"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn">Tester Telegram</button></form>
     <form method="post" action="/digest-now"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn">Envoyer le résumé</button></form>
   </div>
-  <p class="muted small hint">Un scan prend environ 5 minutes (Business France est lu page par page). « Envoyer le résumé » envoie tout de suite les offres du jour : elles ne reviendront pas dans le résumé de demain.</p>
+  <p class="muted small hint">Un scan complet prend quelques minutes (Business France est lu page par page). « Envoyer le résumé » envoie tout de suite les offres du jour : elles ne reviendront pas dans le résumé de demain.</p>
 </section>
 
-<section class="panel">
-  <h1>Sources</h1>
-  <div class="srcs">
+<section class="panel-plain">
+  <div class="sec-head">
+    <h2>Sources configurées</h2>
+    <span class="count-pill">{{ sources | length }}</span>
+  </div>
+  <div class="srcs-grid">
   {% for s in sources %}
     {% set st = states[s.name] %}{% set r = st.run %}
-    <div class="src-row">
-      <span class="dot {{ {'off': 'off', 'never': 'wait', 'running': 'wait', 'ok': 'ok', 'slowed': 'wait', 'failed': 'bad'}[st.state] }}"></span>
-      <div class="src-body">
-        <b>{{ s.name }}</b> <small class="muted">{{ kinds.get(s.type, s.type) }}{% if s.every_hours %} · 1 essai par {{ s.every_hours if s.every_hours != 24 else 'jour' }}{{ ' h' if s.every_hours != 24 }}{% endif %}</small>
-        <div class="muted small">
-          {% if st.state == 'off' %}désactivée
-          {% elif st.state == 'never' %}jamais scannée
-          {% elif st.state == 'running' %}scan en cours…
-          {% elif st.state == 'ok' %}{% if r.baseline %}stock de départ : {{ r.fetched }} offres (sans alerte){% else %}{{ r.fetched }} offres VIE · {{ r.new }} nouvelle{{ 's' if r.new > 1 }}{% endif %} · {{ r.finished_at | ago }}
-          {% elif st.state == 'slowed' %}<span title="{{ r.error }}">freinée par le site {{ r.finished_at | ago }}</span>
-          {% else %}<span class="badc">échec</span> {{ r.finished_at | ago }} · <span class="err" title="{{ r.error }}">{{ r.error }}</span>{% endif %}
-          {% if st.next_try and st.state in ('ok', 'slowed') %} · prochain essai {{ st.next_try | at_time }}{% endif %}
+    <div class="src-card state-{{ st.state }}">
+      <div class="src-card-top">
+        <div class="src-title">
+          <span class="dot {{ {'off': 'off', 'never': 'wait', 'running': 'wait', 'ok': 'ok', 'slowed': 'wait', 'failed': 'bad'}[st.state] }}"></span>
+          <b>{{ s.name }}</b>
         </div>
+        <span class="src-badge {{ {'off': 'off', 'never': 'wait', 'running': 'wait', 'ok': 'ok', 'slowed': 'wait', 'failed': 'bad'}[st.state] }}">
+          {{ {'off': 'Off', 'never': 'En attente', 'running': 'En cours', 'ok': 'OK', 'slowed': 'Freinée', 'failed': 'Échec'}[st.state] }}
+        </span>
       </div>
+      <div class="src-tags">
+        <span class="src-kind">{{ kinds.get(s.type, s.type) }}</span>
+        {% if s.every_hours %}<span class="src-cadence">1 essai / {{ s.every_hours if s.every_hours != 24 else 'jour' }}{{ ' h' if s.every_hours != 24 }}</span>{% endif %}
+      </div>
+      <div class="src-detail muted small">
+        {% if st.state == 'off' %}Désactivée
+        {% elif st.state == 'never' %}Jamais scannée
+        {% elif st.state == 'running' %}Scan en cours…
+        {% elif st.state == 'ok' %}
+          {% if r.baseline %}Stock initial : <b>{{ r.fetched }}</b> offre{{ 's' if r.fetched > 1 }} (sans alerte){% else %}<b>{{ r.fetched }}</b> offre{{ 's' if r.fetched > 1 }} · {{ r.new }} nouvelle{{ 's' if r.new > 1 }}{% endif %}
+          · {{ r.finished_at | ago }}
+        {% elif st.state == 'slowed' %}
+          <span title="{{ r.error }}">Freinée par le site {{ r.finished_at | ago }}</span>
+        {% else %}
+          <span class="badc">Échec {{ r.finished_at | ago }}</span>
+        {% endif %}
+        {% if st.next_try and st.state in ('ok', 'slowed') %} · prochain {{ st.next_try | at_time }}{% endif %}
+      </div>
+      {% if st.state == 'failed' and r.error %}
+      <div class="src-err">{{ r.error }}</div>
+      {% endif %}
     </div>
   {% endfor %}
   </div>
-  <p class="muted small">Pour ajouter une entreprise ou ajuster ton profil : modifie <code>config.yaml</code> puis redémarre. Les scores sont recalculés au démarrage.</p>
+  <p class="muted small panel-foot">Pour ajouter une entreprise ou ajuster ton profil : modifie <code>config.yaml</code> puis redémarre. Les scores sont recalculés automatiquement au démarrage.</p>
 </section>
 
-<section class="panel">
+<section class="surface panel">
   <details class="history">
-    <summary><h1>Historique <small>{{ recent | length }} scans</small></h1></summary>
-    <table class="runs">
-      <thead><tr><th>Quand</th><th>Source</th><th>Offres</th><th>Nouv.</th><th></th></tr></thead>
-      <tbody>
-      {% for r in recent %}
-        <tr><td>{{ r.started_at | local_dt }}</td><td>{{ r.source }}</td><td>{{ r.fetched or '' }}</td><td>{{ 'départ' if r.baseline else (r.new or '') }}</td>
-            <td>{% if r.ok is none %}…{% elif r.ok %}<span class="okc">✓</span>{% elif '429' in (r.error or '') %}<span class="warnc" title="{{ r.error }}">freinée</span>{% else %}<span class="badc" title="{{ r.error }}">✕</span>{% endif %}</td></tr>
-      {% endfor %}
-      </tbody>
-    </table>
+    <summary>
+      <span class="sec-head"><h2>Historique des scans</h2><span class="count-pill">{{ recent | length }}</span></span>
+    </summary>
+    <div class="table-wrap">
+      <table class="runs">
+        <thead><tr><th>Quand</th><th>Source</th><th class="num">Offres</th><th class="num">Nouv.</th><th class="res">État</th></tr></thead>
+        <tbody>
+        {% for r in recent %}
+          <tr>
+            <td class="mono">{{ r.started_at | local_dt }}</td>
+            <td>{{ r.source }}</td>
+            <td class="num mono">{{ r.fetched or '' }}</td>
+            <td class="num mono">{{ 'départ' if r.baseline else (r.new or '') }}</td>
+            <td class="res">{% if r.ok is none %}<span class="muted">…</span>{% elif r.ok %}<span class="okc">✓</span>{% elif '429' in (r.error or '') %}<span class="warnc" title="{{ r.error }}">freinée</span>{% else %}<span class="badc" title="{{ r.error }}">✕</span>{% endif %}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
   </details>
 </section>
 {% endblock %}
