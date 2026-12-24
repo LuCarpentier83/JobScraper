@@ -1,7 +1,12 @@
 # ─────────────────────────────────────────────────────────────
-#  VIE Watch : ton profil et tes sources
-#  Modifie ce fichier puis redémarre (docker compose restart).
+#  VIE Scraper : configuration par défaut (repli si la BDD est vide)
+#  Toute configuration enregistrée dans /setup ou /reglages est
+#  stockée dans SQLite et s'applique immédiatement sans redémarrage.
 # ─────────────────────────────────────────────────────────────
+
+# Ouvre l'assistant /setup au premier lancement sur une base vide
+# (ignoré dès que la base contient déjà des offres ou une config enregistrée).
+needs_setup: true
 
 # Fréquence des scans (minutes). 30 min, c'est réactif sans abuser des sites.
 scan_interval_minutes: 30

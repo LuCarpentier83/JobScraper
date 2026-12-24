@@ -4,12 +4,14 @@ services:
     container_name: vie-watch
     restart: unless-stopped
     shm_size: "256m"                          # évite les crashs Chromium sur /dev/shm (64 Mo par défaut)
-    env_file: .env
+    env_file:
+      - path: .env
+        required: false
     environment:
       - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-127.0.0.1}
     volumes:
-      - ./data:/data                          # base SQLite (tes favoris, notes…)
-      - ./config.yaml:/config/config.yaml:ro  # ton profil, modifiable sans rebuild
+      - ./data:/data                          # base SQLite (config, presets, favoris, notes…)
+      - ./config.yaml:/config/config.yaml:ro  # profil par défaut (surchargé dès qu'on enregistre dans /reglages)
     ports:
       # Par défaut limité à la machine locale (recommandé avec `tailscale serve` ou Caddy).
       # Pour exposer sur Tailscale directement, mets BIND_HOST=100.x.y.z (ou 0.0.0.0) dans .env.

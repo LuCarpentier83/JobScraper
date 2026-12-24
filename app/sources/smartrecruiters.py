@@ -1,21 +1,30 @@
 """Entreprises sur SmartRecruiters (API publique des annonces)."""
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import httpx
 
 from ..pay import iso_country
-from .base import Source, clean, looks_like_vie, request_json, strip_html
+from .base import Source, SourceError, clean, looks_like_vie, request_json, strip_html
 
 API = "https://api.smartrecruiters.com/v1/companies/{cid}/postings"
+SLUG_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
 
 
 class SmartRecruitersSource(Source):
     kind = "smartrecruiters"
 
+    def __init__(self, name: str, cfg: dict[str, Any]):
+        super().__init__(name, cfg)
+        cid = str(cfg.get("company_id") or "").strip()
+        if not cid or ".." in cid or not SLUG_RE.match(cid):
+            raise SourceError(f"Identifiant SmartRecruiters invalide : {cid!r}")
+        self.company_id = cid
+
     async def fetch(self, client: httpx.AsyncClient) -> list[dict[str, Any]]:
-        cid = self.cfg["company_id"]
+        cid = self.company_id
         out: dict[str, dict[str, Any]] = {}
         for term in self.cfg.get("search", ["VIE", "V.I.E"]):
             offset = 0
@@ -44,7 +53,7 @@ class SmartRecruitersSource(Source):
         return list(out.values())
 
     async def enrich(self, client: httpx.AsyncClient, offers: list[dict[str, Any]]) -> None:
-        cid = self.cfg["company_id"]
+        cid = self.company_id
         for o in offers[: self.max_enrich]:
             try:
                 d = await request_json(client, "GET", f"{API.format(cid=cid)}/{o['external_id']}", retries=1)

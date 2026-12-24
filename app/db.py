@@ -63,6 +63,23 @@ CREATE TABLE IF NOT EXISTS runs (
     baseline    INTEGER DEFAULT 0          -- 1 = premier scan de la source (stock de départ, sans alerte)
 );
 CREATE INDEX IF NOT EXISTS idx_runs_source ON runs(source, id DESC);
+
+CREATE TABLE IF NOT EXISTS app_config (
+    key        TEXT PRIMARY KEY,
+    value      TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS presets (
+    id          TEXT PRIMARY KEY,
+    kind        TEXT NOT NULL,             -- domain | region | source_pack
+    name        TEXT NOT NULL,
+    description TEXT DEFAULT '',
+    data        TEXT NOT NULL,             -- JSON
+    sort_order  INTEGER DEFAULT 0,
+    builtin     INTEGER DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_presets_kind ON presets(kind, sort_order);
 """
 
 STATUSES = ("new", "saved", "applied", "hidden")
@@ -185,10 +202,10 @@ class DB:
         return self.upsert_offers([(o, score, detail)]) == 1
 
     def missing_details(self, source: str, limit: int, *, pay: bool = False, company: bool = False,
-                        duration: bool = False) -> list[sqlite3.Row]:
-        """Offres actives de tes destinations à compléter par leur page de détail (meilleures d'abord) :
-        description absente ou coupée (« … »), et selon la source indemnité ou entreprise inconnue.
-        Une page déjà lue n'est relue qu'au bout de 7 jours."""
+                        duration: bool = False, all_zones: bool = False) -> list[sqlite3.Row]:
+        """Offres actives de tes destinations (ou toutes en mode monde entier) à compléter par leur page de détail
+        (meilleures d'abord) : description absente ou coupée (« … »), et selon la source indemnité ou entreprise
+        inconnue. Une page déjà lue n'est relue qu'au bout de 7 jours."""
         lacks = ["description IS NULL", "description=''", "description LIKE '%...'", "description LIKE '%…'"]
         if pay:
             lacks.append("pay IS NULL")
@@ -196,10 +213,11 @@ class DB:
             lacks += ["company IS NULL", "company=''"]
         if duration:  # la page donne la durée : on la lit au moins une fois
             lacks += ["duration IS NULL", "details_at IS NULL"]
+        z = "" if all_zones else "AND COALESCE(zone, '') <> '' "
         with self.conn() as c:
             return c.execute(
-                "SELECT uid, external_id, url FROM offers WHERE source=? AND active=1 "
-                "AND COALESCE(zone, '') <> '' AND (details_at IS NULL OR details_at < datetime('now','-7 days')) "
+                f"SELECT uid, external_id, url FROM offers WHERE source=? AND active=1 "
+                f"{z}AND (details_at IS NULL OR details_at < datetime('now','-7 days')) "
                 f"AND ({' OR '.join(lacks)}) ORDER BY score DESC LIMIT ?", (source, limit)).fetchall()
 
     def set_details(self, uid: str, d: dict[str, Any]) -> None:
@@ -364,10 +382,11 @@ class DB:
 
     def listing(self, *, q: str = "", status: str = "", source: str = "", country: str = "", zone: str = "",
                 min_score: int = 0, only_new_days: int = 0, include_inactive: bool = False,
+                include_elsewhere: bool = False,
                 sort: str = "score", limit: int = 100, offset: int = 0) -> dict[str, Any]:
-        """Offres à afficher. zone : '' ou 'all' = partout, 'asie' = tes destinations, sinon une zone.
+        """Offres à afficher. zone : '' ou 'all' = partout, 'targets'/'asie' = tes destinations, sinon une zone.
         SQLite filtre (statut, note, source, pays, nouveauté) ; Python cherche le texte, regroupe les
-        copies d'une même offre et compte par zone (voir listing.py). Renvoie rows, total, zones."""
+        copies d'une même offre et compte par zone (voir listing.py). Renvoie rows, total, zones, total_all."""
         where, args = ["1=1"], []
         if not include_inactive:
             where.append("active=1")
@@ -381,7 +400,7 @@ class DB:
             where.append("source=?"); args.append(source)
         if country:
             where.append("ckey(country)=?"); args.append(country_key(country))
-        if zone and zone != "all":
+        if zone and zone != "all" and not include_elsewhere:
             where.append("zone!=''")
         if min_score:
             where.append("score>=?"); args.append(min_score)
@@ -390,18 +409,19 @@ class DB:
             args.append(f"-{int(only_new_days)} days")
         with self.conn() as c:
             rows = [dict(r) for r in c.execute(f"SELECT {_LIST_COLS} FROM offers WHERE {' AND '.join(where)}", args)]
-        shown, zones = listing.build(rows, q=q, zone=zone, sort=sort, places=self.place_words)
-        return {"rows": shown[offset:offset + limit], "total": len(shown), "zones": zones}
+        shown, zones, total_all = listing.build_with_total(rows, q=q, zone=zone, sort=sort, places=self.place_words)
+        return {"rows": shown[offset:offset + limit], "total": len(shown), "zones": zones, "total_all": total_all}
 
     def search(self, **kw: Any) -> tuple[list[dict[str, Any]], int]:
         res = self.listing(**kw)
         return res["rows"], res["total"]
 
-    def destination_countries(self) -> list[str]:
-        """Pays de tes destinations présents dans la base (clé normalisée), du plus fréquent au plus rare."""
+    def destination_countries(self, *, all_zones: bool = False) -> list[str]:
+        """Pays présents dans la base (clé normalisée), du plus fréquent au plus rare."""
+        z = "" if all_zones else "AND zone!='' "
         with self.conn() as c:
             return [r[0] for r in c.execute(
-                "SELECT ckey(country) AS k FROM offers WHERE active=1 AND zone!='' AND COALESCE(country,'')!='' "
+                f"SELECT ckey(country) AS k FROM offers WHERE active=1 {z}AND COALESCE(country,'')!='' "
                 "GROUP BY k ORDER BY COUNT(*) DESC")]
 
     def sources(self) -> list[str]:
@@ -460,3 +480,68 @@ class DB:
     def recent_runs(self, limit: int = 30) -> list[sqlite3.Row]:
         with self.conn() as c:
             return c.execute("SELECT * FROM runs ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+
+    # ── Configuration & Presets en BDD ───────────────────────
+    def get_setting(self, key: str, default: Any = None) -> Any:
+        with self.conn() as c:
+            row = c.execute("SELECT value FROM app_config WHERE key=?", (key,)).fetchone()
+        if not row:
+            return default
+        try:
+            return json.loads(row["value"])
+        except ValueError:
+            return row["value"]
+
+    def set_setting(self, key: str, value: Any) -> None:
+        with self.conn() as c:
+            c.execute(
+                "INSERT INTO app_config (key, value, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+                (key, json.dumps(value, ensure_ascii=False), now_iso()),
+            )
+
+    def upsert_presets(self, rows: list[tuple[str, str, str, str, dict[str, Any], int, bool]],
+                       *, prune_builtin: bool = False) -> None:
+        if not rows:
+            return
+        with self.conn() as c:
+            c.executemany(
+                "INSERT INTO presets (id, kind, name, description, data, sort_order, builtin) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, name=excluded.name, "
+                "description=excluded.description, data=excluded.data, sort_order=excluded.sort_order "
+                "WHERE presets.builtin=1 OR excluded.builtin=0",
+                [(pid, kind, name, desc, json.dumps(data, ensure_ascii=False), sort_order, int(builtin))
+                 for pid, kind, name, desc, data, sort_order, builtin in rows],
+            )
+            if prune_builtin:
+                keep = [r[0] for r in rows if r[6]]
+                if keep:
+                    qs = ", ".join("?" for _ in keep)
+                    c.execute(f"DELETE FROM presets WHERE builtin=1 AND id NOT IN ({qs})", keep)
+
+    def upsert_preset(self, pid: str, kind: str, name: str, description: str, data: dict[str, Any],
+                      *, sort_order: int = 0, builtin: bool = True) -> None:
+        self.upsert_presets([(pid, kind, name, description, data, sort_order, builtin)])
+
+    def list_presets(self, kind: str | None = None) -> list[dict[str, Any]]:
+        with self.conn() as c:
+            if kind:
+                rows = c.execute("SELECT * FROM presets WHERE kind=? ORDER BY sort_order, name", (kind,)).fetchall()
+            else:
+                rows = c.execute("SELECT * FROM presets ORDER BY kind, sort_order, name").fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["data"] = json.loads(d["data"] or "{}")
+            out.append(d)
+        return out
+
+    def get_preset(self, pid: str) -> dict[str, Any] | None:
+        with self.conn() as c:
+            r = c.execute("SELECT * FROM presets WHERE id=?", (pid,)).fetchone()
+        if not r:
+            return None
+        d = dict(r)
+        d["data"] = json.loads(d["data"] or "{}")
+        return d

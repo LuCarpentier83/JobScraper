@@ -1,0 +1,268 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Configuration · VIE Scraper' if is_setup else 'Réglages · VIE Scraper' }}{% endblock %}
+{% block content %}
+{% if is_setup %}
+<section class="setup-hero">
+  <h1>Bienvenue sur VIE Scraper</h1>
+  <p>Choisis ton métier, tes destinations et tes sources en une minute. Tout est enregistré dans la base locale et modifiable à tout moment depuis <b>Réglages</b>, sans redémarrer Docker.</p>
+</section>
+{% else %}
+<div class="page-head"><div><span class="eyebrow">Profil &amp; alertes</span><h1>Réglages</h1></div></div>
+{% endif %}
+
+<form method="post" action="{{ '/setup' if is_setup else '/reglages' }}" class="settings-form">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+
+  <section class="surface panel">
+    <h2>1. Ton métier</h2>
+    <p class="muted small">Clique sur une catégorie pour ouvrir ses sous-catégories et cocher précisément ce que tu cherches (ou laisse tout vide pour suivre tous les métiers).</p>
+    {% set sel_subs = sel.sub_domains or [] %}
+    <div class="domain-grid">
+      {% for d in domains %}
+      {% set subs = d.data.subcategories or [] %}
+      {% set picked = subs | selectattr('id', 'in', sel_subs) | list %}
+      {% if subs %}
+      <details class="domain-card {{ 'has-sel' if picked }}" data-domain-card {{ 'open' if picked }}>
+        <summary>
+          <span class="domain-head">
+            <b>{{ d.name }}</b>
+            <small class="muted">{{ d.description }}</small>
+          </span>
+          <span class="domain-badge" data-domain-badge {{ 'hidden' if not picked }}>{{ 'Tout' if picked and picked|length == subs|length else (picked|length ~ '/' ~ subs|length) }}</span>
+        </summary>
+        <div class="sub-panel">
+          <div class="sub-bar">
+            <button type="button" class="sub-toggle" data-domain-toggle>{{ 'Tout décocher' if picked and picked|length == subs|length else 'Tout cocher' }}</button>
+          </div>
+          <div class="sub-list">
+            {% for s in subs %}
+            <label class="sub-chip">
+              <input type="checkbox" name="sub_domains" value="{{ s.id }}" {{ 'checked' if s.id in sel_subs }}>
+              <span>{{ s.name }}</span>
+            </label>
+            {% endfor %}
+          </div>
+        </div>
+      </details>
+      {% else %}
+      <label class="preset-card">
+        <input type="checkbox" name="domains" value="{{ d.id }}" {{ 'checked' if d.id in (sel.domains or []) }}>
+        <span>
+          <b>{{ d.name }}</b>
+          <small class="muted">{{ d.description }}</small>
+        </span>
+      </label>
+      {% endif %}
+      {% endfor %}
+    </div>
+    <div class="form-grid">
+      <label class="field">
+        <span>Mots-clés en plus <small class="muted">(séparés par des virgules)</small></span>
+        <input type="text" name="extra_keywords" value="{{ sel.extra_keywords | join(', ') }}" placeholder="ex. cybersecurity, SAP, luxe, biotech">
+      </label>
+      <label class="field">
+        <span>Mots-clés à éviter <small class="muted">(pénalité -15)</small></span>
+        <input type="text" name="avoid_keywords" value="{{ sel.avoid_keywords | join(', ') }}" placeholder="ex. phd, comptabilité, alternance">
+      </label>
+      <label class="field">
+        <span>Durée min. (mois) <small class="muted">(optionnel)</small></span>
+        <input type="number" name="duration_min" min="1" max="60" value="{{ sel.duration_min if sel.duration_min is not none else '' }}" placeholder="ex. 12">
+      </label>
+      <label class="field">
+        <span>Durée max. (mois) <small class="muted">(VIE légal : 24, vide = sans limite)</small></span>
+        <input type="number" name="duration_max" min="1" max="60" value="{{ sel.duration_max if sel.duration_max is not none else '' }}" placeholder="ex. 24">
+      </label>
+    </div>
+  </section>
+
+  <section class="surface panel">
+    <h2>2. Tes destinations</h2>
+    <p class="muted small">Choisis le niveau de priorité de chaque zone géographique dans le monde.</p>
+    <label class="chk world-chk">
+      <input type="checkbox" name="worldwide" value="1" {{ 'checked' if sel.worldwide }}>
+      <span>Suivre le monde entier (ne pas exclure les offres hors des zones choisies)</span>
+    </label>
+    <div class="regions">
+      {% for r in regions %}
+      {% set cur = sel.region_levels.get(r.id, '') %}
+      <div class="region-row">
+        <div class="region-info">
+          <b>{{ r.name }}</b>
+          <small class="muted">{{ r.description }}</small>
+        </div>
+        <select name="region_{{ r.id }}" aria-label="Priorité pour {{ r.name }}">
+          <option value="" {{ 'selected' if not cur }}>Non suivie</option>
+          <option value="ok" {{ 'selected' if cur == 'ok' }}>Acceptable (+10)</option>
+          <option value="wanted" {{ 'selected' if cur == 'wanted' }}>Souhaitée (+20)</option>
+          <option value="priority" {{ 'selected' if cur == 'priority' }}>Prioritaire (+30)</option>
+        </select>
+      </div>
+      {% endfor %}
+    </div>
+    <div class="form-grid">
+      <label class="field">
+        <span>Villes prioritaires (+30) <small class="muted">(séparées par des virgules)</small></span>
+        <input type="text" name="priority_cities" value="{{ sel.priority_cities | join(', ') }}" placeholder="ex. Singapour, Tokyo, Londres, New York">
+      </label>
+      <label class="field">
+        <span>Pays à exclure <small class="muted">(séparés par des virgules)</small></span>
+        <input type="text" name="excluded_countries" value="{{ sel.excluded_countries | join(', ') }}" placeholder="ex. Russie, Biélorussie">
+      </label>
+    </div>
+  </section>
+
+  <section class="surface panel">
+    <h2>3. Sources à scanner</h2>
+    <p class="muted small">Les scrapers cochés sont chargés dynamiquement dès l'enregistrement.</p>
+    <div class="preset-grid">
+      {% for p in source_packs %}
+      {% set count = (p.data.sources or []) | length %}
+      <label class="preset-card">
+        <input type="checkbox" name="source_packs" value="{{ p.id }}" {{ 'checked' if p.id in sel.source_packs }}>
+        <span>
+          <b>{{ p.name }} <small class="muted">({{ count }})</small></b>
+          <small class="muted">{{ p.description }}</small>
+        </span>
+      </label>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section class="surface panel">
+    <h2>4. Alertes &amp; Telegram</h2>
+    <div class="form-grid">
+      <label class="field">
+        <span>Sensibilité des alertes</span>
+        <select name="alert_mode">
+          {% for key, m in alert_modes.items() %}
+          <option value="{{ key }}" {{ 'selected' if sel.alert_mode == key }}>{{ m.label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="field">
+        <span>Heure du résumé quotidien</span>
+        <input type="time" name="digest_time" value="{{ digest_time }}">
+      </label>
+      <label class="field">
+        <span>Intervalle entre scans (minutes)</span>
+        <input type="number" name="scan_interval_minutes" min="10" max="720" value="{{ scan_interval }}">
+      </label>
+      <label class="field">
+        <span>Lien public dans les alertes <small class="muted">(optionnel)</small></span>
+        <input type="url" name="public_url" value="{{ public_url }}" placeholder="http://localhost:8000">
+      </label>
+    </div>
+
+    <div class="tg-box">
+      <p class="small"><b>Alertes Telegram (optionnel)</b> : crée un bot avec <code>@BotFather</code> sur Telegram, envoie-lui <code>/start</code>, colle son token ci-dessous puis clique sur <b>Détecter mon Chat ID</b>.</p>
+      <div class="form-grid">
+        <label class="field">
+          <span>Token du bot Telegram</span>
+          <input type="password" id="telegram_token" name="telegram_token" autocomplete="off"
+                 placeholder="{{ 'Déjà configuré (laisser vide pour conserver)' if has_tg_token else '123456789:AA...' }}">
+        </label>
+        <div class="field">
+          <label for="telegram_chat_id">Chat ID</label>
+          <div class="inline-row">
+            <input type="text" id="telegram_chat_id" name="telegram_chat_id" value="{{ tg_chat_id }}" placeholder="ex. 123456789">
+            <button type="button" class="btn" data-tg-detect>Détecter mon Chat ID</button>
+          </div>
+          <small class="muted" data-tg-status aria-live="polite"></small>
+        </div>
+      </div>
+      {% if has_tg_token %}
+      <label class="chk">
+        <input type="checkbox" name="clear_telegram" value="1">
+        <span>Effacer le token et le Chat ID Telegram enregistrés</span>
+      </label>
+      {% endif %}
+    </div>
+  </section>
+
+  <div class="save-bar">
+    <button type="submit" class="btn primary">{{ 'Enregistrer et lancer le premier scan' if is_setup else 'Enregistrer les réglages' }}</button>
+    {% if not is_setup and cfg.telegram_enabled %}
+    <button type="submit" class="btn" form="test-tg-form">Tester Telegram</button>
+    {% endif %}
+  </div>
+</form>
+
+{% if not is_setup %}
+<form id="test-tg-form" method="post" action="/test-telegram" hidden>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="next" value="/reglages">
+</form>
+
+<section class="surface panel" id="sources-custom">
+  <h2>Entreprises personnalisées</h2>
+  <p class="muted small">Ajoute le site carrière d'une entreprise qui recrute en VIE (SmartRecruiters, Greenhouse, Workable, Workday, Phenom ou page HTML). Effet immédiat.</p>
+
+  {% if custom_sources %}
+  <div class="srcs">
+    {% for s in custom_sources %}
+    <div class="src-row custom-src-row">
+      <div class="src-body">
+        <b>{{ s.name }}</b> <small class="muted">{{ s.type }} · {{ s.company_id or s.board or s.account or s.url }}</small>
+      </div>
+      <form method="post" action="/reglages/source/delete">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="name" value="{{ s.name }}">
+        <button type="submit" class="btn small">Supprimer</button>
+      </form>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <form method="post" action="/reglages/source" class="custom-src-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="form-grid">
+      <label class="field">
+        <span>Nom affiché</span>
+        <input type="text" name="name" required placeholder="ex. Air Liquide">
+      </label>
+      <label class="field">
+        <span>Type de scraper</span>
+        <select name="kind" data-source-kind>
+          {% for k, info in custom_types.items() %}
+          <option value="{{ k }}" data-hint="{{ info[1] }}" data-placeholder="{{ info[2] }}">{{ info[0] }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="field field-wide">
+        <span data-target-label>Identifiant entreprise (ex. AirLiquide, Danone)</span>
+        <input type="text" name="target" data-target-input required placeholder="AirLiquide">
+      </label>
+      <label class="field html-only" hidden>
+        <span>Sélecteur CSS des offres (HTML uniquement)</span>
+        <input type="text" name="item_selector" placeholder="ex. .job-card a">
+      </label>
+      <label class="field html-only" hidden>
+        <span>Pays par défaut (HTML, optionnel)</span>
+        <input type="text" name="country" placeholder="ex. Japon">
+      </label>
+    </div>
+    <button type="submit" class="btn">Ajouter cette source</button>
+  </form>
+</section>
+
+<section class="surface panel" id="avance">
+  <details class="history">
+    <summary><h2>Avancé <small>Export / Import YAML</small></h2></summary>
+    <p class="muted small">Tu peux sauvegarder ta configuration actuelle au format <code>config.yaml</code> ou en importer une existante (les identifiants Telegram ne sont jamais inclus dans l'export).</p>
+    <div class="row-btns" style="margin-bottom: 16px">
+      <a class="btn" href="/reglages/export">Télécharger config.yaml</a>
+      <a class="btn" href="/setup">Rouvrir l'assistant initial</a>
+    </div>
+    <form method="post" action="/reglages/import" class="import-form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label class="field">
+        <span>Importer une configuration YAML</span>
+        <textarea name="yaml_text" rows="6" placeholder="Colle ici le contenu d'un fichier config.yaml..."></textarea>
+      </label>
+      <div><button type="submit" class="btn">Importer ce YAML</button></div>
+    </form>
+  </details>
+</section>
+{% endif %}
+{% endblock %}

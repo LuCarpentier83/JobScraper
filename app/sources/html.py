@@ -6,16 +6,35 @@ from typing import Any
 from urllib.parse import urljoin
 
 import httpx
+import soupsieve
 from bs4 import BeautifulSoup
 
+from ..notify import safe_scrape_url
 from .base import Source, SourceError, clean, looks_like_vie, request_response
 
 
 class HtmlSource(Source):
     kind = "html"
 
+    def __init__(self, name: str, cfg: dict[str, Any]):
+        super().__init__(name, cfg)
+        url = safe_scrape_url(cfg.get("url"))
+        if not url:
+            raise SourceError(f"URL HTML invalide ou privée : {cfg.get('url')!r}")
+        sel = str(cfg.get("item_selector") or "").strip()
+        if not sel:
+            raise SourceError("Sélecteur CSS 'item_selector' manquant")
+        for key in ("item_selector", "title_selector", "link_selector", "location_selector"):
+            val = cfg.get(key)
+            if val:
+                try:
+                    soupsieve.compile(str(val))
+                except Exception as e:
+                    raise SourceError(f"Sélecteur CSS invalide ({key}) : {e}") from None
+        self.url = url
+
     async def fetch(self, client: httpx.AsyncClient) -> list[dict[str, Any]]:
-        url = self.cfg["url"]
+        url = self.url
         r = await request_response(client, "GET", url)
         soup = BeautifulSoup(r.text, "html.parser")
         items = soup.select(self.cfg["item_selector"])

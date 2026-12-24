@@ -18,17 +18,20 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 from fastapi import FastAPI, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
+import yaml
 
-from .config import load_settings
+from .config import load_settings, parse_digest_time, validate_config
 from .db import DB, STATUSES
-from .notify import safe_url
+from .notify import detect_chat_ids, is_valid_telegram_token, safe_scrape_url, safe_url
 from .pay import country_name, eur, pay_of
+from .presets import ALERT_MODES, build_config, default_ui_selection, fresh_ui_selection, parse_csv_list, seed_presets
 from .runner import Runner, next_try
 from .scoring import _fold, _matches, destination_of
+from .sources import SourceError, build_source
 from .sources.base import looks_truncated
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s — %(message)s")
@@ -37,17 +40,54 @@ log = logging.getLogger("vie")
 HERE = Path(__file__).parent
 settings = load_settings()
 db = DB(settings.db_path)
+seed_presets(db)
+settings.apply_db(db)
+if not settings.secret_key:
+    generated = secrets.token_urlsafe(32)
+    db.set_setting("secret_key", generated)
+    settings.secret_key = generated
+    log.info("SECRET_KEY généré et persisté dans SQLite")
+SECRET = settings.secret_key
+
 runner = Runner(settings, db)
 scheduler = AsyncIOScheduler(timezone=settings.timezone)
 TZ = ZoneInfo(settings.timezone)
 
-if not settings.secret_key:
-    log.warning("SECRET_KEY absent : clé temporaire générée (après un redémarrage, recharge les pages déjà ouvertes)")
-SECRET = settings.secret_key or secrets.token_urlsafe(32)
-
 # Un scan manuel n'est accepté que 15 min après le départ du précédent : Business France freine
 # au-delà de ~100 requêtes/min, et n'importe quel appareil du réseau peut cliquer (pas de connexion).
 MANUAL_COOLDOWN = timedelta(minutes=15)
+
+
+def needs_setup() -> bool:
+    """True uniquement sur une installation neuve (base vide, aucun profil enregistré en BDD)."""
+    if db.get_setting("setup_done") or db.get_setting("config"):
+        return False
+    if not db.is_empty():
+        return False
+    return not settings.raw or bool(settings.raw.get("needs_setup"))
+
+
+def _reschedule_jobs(*, run_scan_now: bool = False) -> None:
+    """Met à jour les déclencheurs APScheduler après un changement de configuration à chaud."""
+    if not scheduler.running:
+        return
+    interval = IntervalTrigger(minutes=settings.scan_interval_minutes, jitter=120)
+    if scheduler.get_job("scan"):
+        scheduler.reschedule_job("scan", trigger=interval)
+        if run_scan_now:
+            scheduler.modify_job("scan", next_run_time=datetime.now(timezone.utc))
+    else:
+        scan_kw: dict[str, Any] = {"id": "scan", "max_instances": 1, "coalesce": True}
+        if run_scan_now:
+            scan_kw["next_run_time"] = datetime.now(timezone.utc)
+        scheduler.add_job(runner.scan_all, interval, **scan_kw)
+    hh, mm = settings.digest_time
+    cron = CronTrigger(hour=hh, minute=mm, timezone=settings.timezone)
+    if scheduler.get_job("digest"):
+        scheduler.reschedule_job("digest", trigger=cron)
+    else:
+        scheduler.add_job(runner.send_digest, cron, id="digest", max_instances=1,
+                          coalesce=True, misfire_grace_time=3600)
 
 
 @asynccontextmanager
@@ -58,15 +98,22 @@ async def lifespan(app: FastAPI):
     changed = runner.rescore_all()
     if changed:
         log.info("Profil modifié : %d scores recalculés", changed)
+    pending_setup = needs_setup()
+    first_scan = None if pending_setup else datetime.now(timezone.utc)
     scheduler.add_job(runner.scan_all, IntervalTrigger(minutes=settings.scan_interval_minutes, jitter=120),
-                      id="scan", next_run_time=datetime.now(timezone.utc), max_instances=1, coalesce=True)
+                      id="scan", next_run_time=first_scan, max_instances=1, coalesce=True)
     hh, mm = settings.digest_time
-    scheduler.add_job(runner.send_digest, CronTrigger(hour=hh, minute=mm, timezone=settings.timezone),
-                      id="digest", max_instances=1, coalesce=True, misfire_grace_time=3600)
+    digest_kw: dict[str, Any] = {"id": "digest", "max_instances": 1, "coalesce": True, "misfire_grace_time": 3600}
+    if pending_setup:
+        digest_kw["next_run_time"] = None
+    scheduler.add_job(runner.send_digest, CronTrigger(hour=hh, minute=mm, timezone=settings.timezone), **digest_kw)
     if os.environ.get("DISABLE_SCHEDULER") != "1":
         scheduler.start()
-        log.info("Planificateur lancé : scan toutes les %d min, résumé à %02d:%02d",
-                 settings.scan_interval_minutes, hh, mm)
+        if pending_setup:
+            log.info("Planificateur en attente de la configuration initiale (/setup)")
+        else:
+            log.info("Planificateur lancé : scan toutes les %d min, résumé à %02d:%02d",
+                     settings.scan_interval_minutes, hh, mm)
     else:
         log.info("Planificateur désactivé (DISABLE_SCHEDULER=1) : scans à la main seulement")
     yield
@@ -77,7 +124,7 @@ async def lifespan(app: FastAPI):
         scheduler.shutdown(wait=False)
 
 
-app = FastAPI(title="VIE Watch", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="VIE Scraper", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(SessionMiddleware, secret_key=SECRET, session_cookie="viewatch",
                    max_age=60 * 60 * 24 * 30, same_site="lax", https_only=settings.cookie_secure)
 
@@ -205,11 +252,6 @@ def quote_uid(uid: str | None) -> str:
 
 
 # ── Lieu affiché ──────────────────────────────────────────────
-_zones = [z for z in settings.profile.get("destinations") or [] if not z.get("default")]
-_zone_order = [z["label"] for z in _zones]
-ZONE_SHORT = {z["label"]: z.get("short") or z["label"] for z in _zones}
-
-
 def title_place(o: dict[str, Any]) -> str | None:
     """Lieu lu dans le titre quand c'est lui, et non le lieu publié, qui range l'offre dans une zone
     (« VIE - … - Singapour » publiée depuis Grenoble). None sinon."""
@@ -218,7 +260,7 @@ def title_place(o: dict[str, Any]) -> str | None:
     by_place = destination_of({**o, "title": "", "kind": "businessfrance"}, settings.profile)
     if by_place and by_place.get("label") == o["zone"]:
         return None
-    zone = next((z for z in _zones if z["label"] == o["zone"]), None)
+    zone = next((z for z in settings.zones if z["label"] == o["zone"]), None)
     if not zone:
         return None
     title = " " + re.sub(r"[^a-z0-9]+", " ", _fold(o.get("title") or "")) + " "
@@ -254,8 +296,10 @@ def decorate(o: Any, estimates: dict[str, float]) -> dict[str, Any]:
     return o
 
 
-templates.env.globals.update(loop_zone_index=lambda z: _zone_order.index(z) if z in _zone_order else 9,
-                             zone_short=lambda z: ZONE_SHORT.get(z, z))
+templates.env.globals.update(
+    loop_zone_index=lambda z: settings.zone_order.index(z) if z in settings.zone_order else 9,
+    zone_short=lambda z: settings.zone_short.get(z, z),
+)
 templates.env.filters["eur"] = eur
 templates.env.filters.update(local_dt=local_dt, short_date=short_date, day_month=day_month, ago=ago,
                              score_class=score_class, at_time=at_time, country_name=country_name,
@@ -414,16 +458,21 @@ STATUS_LABELS = {"new": "À traiter", "saved": "Favoris", "applied": "Postulé",
 @app.get("/", response_class=HTMLResponse)
 async def offers(request: Request, q: str = "", status: str = "", source: str = "", country: str = "",
                  zone: str | None = None, min: str = "", sort: str = "score", new: str = "", page: int = 1):
+    if needs_setup():
+        return RedirectResponse("/setup", status_code=303)
     q = q.strip()
     # Note minimale : celle du résumé par défaut, mais une recherche porte sur toutes les notes
     # (sinon « python » ne cherche que parmi les quelques offres déjà au-dessus de 50).
     explicit_min = min.isdigit()
     min_score = int(min) if explicit_min else (0 if q else settings.digest_min_score)
     page = max(1, page)
-    if zone is None:  # par défaut : tes destinations ; « all » (lien direct) = partout
-        zone = "asie" if _zone_order else "all"
+    zone_order = settings.zone_order
+    worldwide = settings.worldwide
+    if zone is None:  # par défaut : monde entier si activé, sinon tes destinations
+        zone = "all" if (worldwide or not zone_order) else "targets"
     res = db.listing(q=q, status=status, source=source, country=country, zone=zone, min_score=min_score,
-                     only_new_days=2 if new else 0, sort=sort, limit=PAGE, offset=(page - 1) * PAGE)
+                     only_new_days=2 if new else 0, include_elsewhere=worldwide,
+                     sort=sort, limit=PAGE, offset=(page - 1) * PAGE)
     params = dict(q=q, status=status, source=source, country=country, zone=zone,
                   min=min if explicit_min else "", sort=sort, new=new)
     qs = lambda **kw: urlencode({k: v for k, v in {**params, **kw}.items() if v not in ("", None)})
@@ -442,9 +491,11 @@ async def offers(request: Request, q: str = "", status: str = "", source: str = 
     total = res["total"]
     est = db.pay_by_country()
     return render(request, "offers.html", rows=[decorate(o, est) for o in res["rows"]], total=total, page=page,
-                  pages=max(1, -(-total // PAGE)), f=params, qs=qs, zone_counts=res["zones"], zones=_zone_order,
-                  countries=db.destination_countries(), sources=db.sources(), active=active,
-                  min_score=min_score, explicit_min=explicit_min, scan=scan_state(), show_zone=zone in ("asie", "all"))
+                  pages=max(1, -(-total // PAGE)), f=params, qs=qs, zone_counts=res["zones"], zones=zone_order,
+                  worldwide=worldwide, total_all=res["total_all"],
+                  countries=db.destination_countries(all_zones=worldwide), sources=db.sources(), active=active,
+                  min_score=min_score, explicit_min=explicit_min, scan=scan_state(),
+                  show_zone=zone in ("targets", "asie", "all"))
 
 
 @app.get("/suivi", response_class=HTMLResponse)
@@ -550,14 +601,15 @@ async def scan_now(request: Request, csrf: str = Form(""), next: str = Form("/so
 
 
 @app.post("/test-telegram")
-async def test_telegram(request: Request, csrf: str = Form("")):
+async def test_telegram(request: Request, csrf: str = Form(""), next: str = Form("/sources")):
     check_csrf(request, csrf)
-    ok = await runner.tg.send("✅ <b>VIE Watch</b> : les alertes Telegram fonctionnent.")
+    dest = safe_next(next, "/sources")
+    ok = await runner.tg.send("✅ <b>VIE Scraper</b> : les alertes Telegram fonctionnent.")
     if ok:
         flash(request, "ok", "Message de test envoyé sur Telegram.")
     else:
-        flash(request, "bad", "Échec de l'envoi Telegram : vérifie TELEGRAM_BOT_TOKEN et TELEGRAM_CHAT_ID dans .env.")
-    return RedirectResponse("/sources", status_code=303)
+        flash(request, "bad", "Échec de l'envoi Telegram : vérifie le token et le Chat ID dans Réglages.")
+    return RedirectResponse(dest, status_code=303)
 
 
 @app.post("/digest-now")
@@ -566,6 +618,330 @@ async def digest_now(request: Request, csrf: str = Form("")):
     n = await runner.send_digest()
     flash(request, "ok", f"Résumé envoyé ({n} offre{'s' if n > 1 else ''})." if n else "Résumé envoyé : aucune nouvelle offre à signaler.")
     return RedirectResponse("/sources", status_code=303)
+
+
+# ── Assistant initial (/setup) & Réglages (/reglages) ─────────
+CUSTOM_SOURCE_TYPES = {
+    "smartrecruiters": ("SmartRecruiters", "Identifiant entreprise (ex. AirLiquide, Danone)", "AirLiquide"),
+    "greenhouse": ("Greenhouse", "Identifiant du board (ex. datadog, alan)", "datadog"),
+    "workable": ("Workable", "Sous-domaine du compte (ex. doctolib, qonto)", "doctolib"),
+    "workday": ("Workday", "URL du portail carrière Workday (https://…myworkdayjobs.com/…)", "https://company.wd3.myworkdayjobs.com/Careers"),
+    "phenom": ("Phenom", "URL de recherche carrière (https://…)", "https://careers.company.com/global/en"),
+    "html": ("Page web HTML", "URL de la page offres (https://…)", "https://careers.company.com/jobs"),
+}
+MAX_IMPORT_BYTES = 200_000
+
+
+def _to_int(val: Any, default: int, lo: int, hi: int) -> int:
+    try:
+        return max(lo, min(hi, int(str(val).strip())))
+    except (TypeError, ValueError):
+        return default
+
+
+def _settings_ctx(*, is_setup: bool) -> dict[str, Any]:
+    sel = fresh_ui_selection(db) if (is_setup and needs_setup()) else default_ui_selection(settings.raw)
+    hh, mm = settings.digest_time
+    return {
+        "is_setup": is_setup,
+        "domains": db.list_presets("domain"),
+        "regions": db.list_presets("region"),
+        "source_packs": db.list_presets("source_pack"),
+        "alert_modes": ALERT_MODES,
+        "sel": sel,
+        "custom_sources": sel.get("custom_sources") or [],
+        "custom_types": CUSTOM_SOURCE_TYPES,
+        "scan_interval": settings.scan_interval_minutes,
+        "digest_time": f"{hh:02d}:{mm:02d}",
+        "has_tg_token": bool(settings.telegram_token),
+        "tg_chat_id": settings.telegram_chat_id,
+        "public_url": settings.public_url,
+    }
+
+
+@app.get("/setup", response_class=HTMLResponse)
+async def setup_page(request: Request):
+    return render(request, "settings.html", **_settings_ctx(is_setup=True))
+
+
+@app.get("/reglages", response_class=HTMLResponse)
+async def settings_page(request: Request):
+    return render(request, "settings.html", **_settings_ctx(is_setup=False))
+
+
+async def _save_settings(request: Request, *, is_setup: bool) -> RedirectResponse:
+    form = await request.form()
+    check_csrf(request, str(form.get("csrf", "")))
+    back = "/setup" if is_setup else "/reglages"
+    was_pending_setup = needs_setup()
+
+    digest_time_in = str(form.get("digest_time", "")).strip() or "08:00"
+    if parse_digest_time(digest_time_in) is None:
+        flash(request, "bad", "Heure du résumé invalide (attendu : HH:MM entre 00:00 et 23:59).")
+        return RedirectResponse(back, status_code=303)
+
+    clear_tg = bool(form.get("clear_telegram"))
+    token_in = str(form.get("telegram_token", "")).strip()
+    if not clear_tg and token_in and not is_valid_telegram_token(token_in):
+        flash(request, "bad", "Format du token Telegram invalide (attendu : 123456789:AA…).")
+        return RedirectResponse(back, status_code=303)
+
+    pub_in = str(form.get("public_url", "")).strip().rstrip("/")
+    if pub_in and not safe_url(pub_in):
+        flash(request, "bad", "Le lien public doit commencer par http:// ou https:// avec un nom d'hôte valide.")
+        return RedirectResponse(back, status_code=303)
+
+    domains = [str(x) for x in form.getlist("domains")]
+    sub_domains = [str(x) for x in form.getlist("sub_domains")]
+    regions = db.list_presets("region")
+    region_levels = {
+        r["id"]: str(form.get(f"region_{r['id']}", ""))
+        for r in regions
+        if str(form.get(f"region_{r['id']}", "")) in ("priority", "wanted", "ok")
+    }
+    extra_keywords = parse_csv_list(str(form.get("extra_keywords", "")))
+    avoid_keywords = parse_csv_list(str(form.get("avoid_keywords", "")))
+    priority_cities = parse_csv_list(str(form.get("priority_cities", "")))
+    excluded_countries = parse_csv_list(str(form.get("excluded_countries", "")))
+    worldwide = bool(form.get("worldwide"))
+    raw_dmin = str(form.get("duration_min", "")).strip()
+    raw_dmax = str(form.get("duration_max", "")).strip()
+    duration_min = _to_int(raw_dmin, 12, 1, 60) if raw_dmin else None
+    duration_max = _to_int(raw_dmax, 24, 1, 60) if raw_dmax else None
+    if duration_min is not None and duration_max is not None and duration_max < duration_min:
+        duration_max = duration_min
+    alert_mode = str(form.get("alert_mode", "balanced"))
+    source_packs = [str(x) for x in form.getlist("source_packs")]
+    scan_interval = _to_int(form.get("scan_interval_minutes"), settings.scan_interval_minutes, 10, 720)
+
+    if was_pending_setup:
+        custom_sources: list[dict[str, Any]] = []
+        preserve_cities: list[str] = []
+        preserve_companies: dict[str, int] = {}
+    else:
+        existing_sel = default_ui_selection(settings.raw)
+        custom_sources = list(existing_sel.get("custom_sources") or [])
+        preserve_cities = list(settings.profile.get("cities_excluded") or [])
+        preserve_companies = dict(settings.profile.get("companies") or {})
+
+    cfg = build_config(
+        db,
+        domains=domains,
+        sub_domains=sub_domains,
+        region_levels=region_levels,
+        extra_keywords=extra_keywords,
+        avoid_keywords=avoid_keywords,
+        priority_cities=priority_cities,
+        excluded_countries=excluded_countries,
+        worldwide=worldwide,
+        duration_min=duration_min,
+        duration_max=duration_max,
+        alert_mode=alert_mode,
+        source_packs=source_packs,
+        custom_sources=custom_sources,
+        scan_interval_minutes=scan_interval,
+        digest_time=digest_time_in,
+        stale_days=settings.stale_days,
+        preserve_cities_excluded=preserve_cities,
+        preserve_companies=preserve_companies,
+    )
+    db.set_setting("config", cfg)
+    db.set_setting("setup_done", True)
+
+    # Configuration Telegram : ne pas écraser .env par des chaînes vides si l'utilisateur n'a rien configuré
+    tg = dict(db.get_setting("telegram") or {})
+    chat_in = str(form.get("telegram_chat_id", "")).strip()
+    if clear_tg:
+        tg["token"] = ""
+        tg["chat_id"] = ""
+    else:
+        if token_in:
+            tg["token"] = token_in
+        if chat_in:
+            tg["chat_id"] = chat_in
+        elif "chat_id" in tg or settings.telegram_chat_id:
+            tg["chat_id"] = ""
+    if pub_in:
+        tg["public_url"] = pub_in
+    elif "public_url" in tg or settings.public_url:
+        tg["public_url"] = ""
+    if tg:
+        db.set_setting("telegram", tg)
+
+    changed = runner.reload_config()
+    _reschedule_jobs(run_scan_now=False)
+
+    if is_setup:
+        can_scan = (
+            not runner.running
+            and os.environ.get("DISABLE_SCHEDULER") != "1"
+            and (was_pending_setup or cooldown_until() is None)
+        )
+        if can_scan:
+            task = asyncio.create_task(runner.scan_all())
+            task.add_done_callback(_log_task_error)
+            app.state.scan_task = task
+            await asyncio.sleep(0)
+            flash(request, "ok", "Profil enregistré ! Le premier scan des offres VIE est lancé en arrière-plan.")
+        else:
+            flash(request, "ok", "Profil enregistré ! Tu peux lancer un scan depuis Sources.")
+        return RedirectResponse("/", status_code=303)
+
+    msg = f"Réglages enregistrés ({len(settings.sources)} sources actives"
+    msg += f", {changed} scores recalculés)." if changed else ")."
+    flash(request, "ok", msg)
+    return RedirectResponse("/reglages", status_code=303)
+
+
+@app.post("/setup")
+async def save_setup(request: Request):
+    return await _save_settings(request, is_setup=True)
+
+
+@app.post("/reglages")
+async def save_settings(request: Request):
+    return await _save_settings(request, is_setup=False)
+
+
+@app.post("/reglages/source")
+async def add_custom_source(
+    request: Request,
+    csrf: str = Form(""),
+    name: str = Form(""),
+    kind: str = Form(""),
+    target: str = Form(""),
+    item_selector: str = Form(""),
+    country: str = Form(""),
+):
+    check_csrf(request, csrf)
+    name = name.strip()
+    kind = kind.strip()
+    target = target.strip()
+    if not name or kind not in CUSTOM_SOURCE_TYPES or not target:
+        flash(request, "bad", "Renseigne un nom, un type de scraper et l'identifiant ou l'URL.")
+        return RedirectResponse("/reglages#sources-custom", status_code=303)
+
+    src: dict[str, Any] = {"name": name, "type": kind, "enabled": True}
+    if kind == "smartrecruiters":
+        src["company_id"] = target
+    elif kind == "greenhouse":
+        src["board"] = target
+    elif kind == "workable":
+        src["account"] = target
+    else:
+        if not safe_scrape_url(target):
+            flash(request, "bad", "L'URL doit être une adresse publique http:// ou https:// valide.")
+            return RedirectResponse("/reglages#sources-custom", status_code=303)
+        src["url"] = target
+        if kind == "workday":
+            src["every_hours"] = 24
+        elif kind == "html":
+            sel_css = item_selector.strip()
+            if not sel_css:
+                flash(request, "bad", "Un sélecteur CSS (item_selector) est requis pour une page HTML.")
+                return RedirectResponse("/reglages#sources-custom", status_code=303)
+            src["item_selector"] = sel_css
+            if country.strip():
+                src["country"] = country.strip()
+
+    try:
+        build_source(src)
+    except (SourceError, KeyError, TypeError, ValueError) as e:
+        flash(request, "bad", f"Source invalide : {e}")
+        return RedirectResponse("/reglages#sources-custom", status_code=303)
+
+    raw = dict(settings.raw)
+    raw.pop("needs_setup", None)
+    sources = [dict(s) for s in (raw.get("sources") or []) if isinstance(s, dict) and s.get("name")]
+    if any(s.get("name", "").lower() == name.lower() for s in sources):
+        flash(request, "warn", f"Une source nommée « {name} » existe déjà.")
+        return RedirectResponse("/reglages#sources-custom", status_code=303)
+    sources.append(src)
+    raw["sources"] = sources
+    ui_sel = dict(default_ui_selection(raw))
+    customs = [dict(s) for s in (ui_sel.get("custom_sources") or []) if s.get("name", "").lower() != name.lower()]
+    customs.append(src)
+    ui_sel["custom_sources"] = customs
+    raw["ui_selection"] = ui_sel
+
+    db.set_setting("config", raw)
+    db.set_setting("setup_done", True)
+    runner.reload_config()
+    flash(request, "ok", f"Source « {name} » ajoutée et chargée immédiatement.")
+    return RedirectResponse("/reglages#sources-custom", status_code=303)
+
+
+@app.post("/reglages/source/delete")
+async def delete_custom_source(request: Request, csrf: str = Form(""), name: str = Form("")):
+    check_csrf(request, csrf)
+    name = name.strip()
+    raw = dict(settings.raw)
+    ui_sel = dict(default_ui_selection(raw))
+    customs = [dict(s) for s in (ui_sel.get("custom_sources") or []) if isinstance(s, dict)]
+    if not any(s.get("name") == name for s in customs):
+        flash(request, "warn", "Seules les sources personnalisées peuvent être supprimées ici (décoche un pack pour désactiver ses sources).")
+        return RedirectResponse("/reglages#sources-custom", status_code=303)
+    raw["sources"] = [dict(s) for s in (raw.get("sources") or []) if isinstance(s, dict) and s.get("name") != name]
+    ui_sel["custom_sources"] = [s for s in customs if s.get("name") != name]
+    raw["ui_selection"] = ui_sel
+    db.set_setting("config", raw)
+    runner.reload_config()
+    flash(request, "ok", f"Source « {name} » supprimée.")
+    return RedirectResponse("/reglages#sources-custom", status_code=303)
+
+
+@app.post("/api/telegram-detect")
+async def api_telegram_detect(request: Request):
+    check_csrf(request, request.headers.get("x-csrf"))
+    try:
+        body = await request.json()
+    except (ValueError, TypeError):
+        body = {}
+    token = str((body or {}).get("token") or "").strip() or settings.telegram_token
+    if not token:
+        return JSONResponse({"ok": False, "error": "Colle d'abord le token de ton bot Telegram."}, status_code=400)
+    try:
+        chats = await detect_chat_ids(token, transport=runner.tg.transport)
+    except ValueError as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+    except Exception:
+        log.exception("Erreur inattendue lors de la détection Telegram")
+        return JSONResponse({"ok": False, "error": "Erreur inattendue lors de la détection Telegram."}, status_code=500)
+    return JSONResponse({"ok": True, "chats": chats})
+
+
+@app.get("/reglages/export")
+async def export_config():
+    clean = {k: v for k, v in settings.raw.items() if k != "needs_setup"}
+    text = yaml.safe_dump(clean, allow_unicode=True, sort_keys=False)
+    return Response(
+        content=text,
+        media_type="text/yaml; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="config.yaml"'},
+    )
+
+
+@app.post("/reglages/import")
+async def import_config(request: Request, csrf: str = Form(""), yaml_text: str = Form("")):
+    check_csrf(request, csrf)
+    if len(yaml_text.encode("utf-8", errors="ignore")) > MAX_IMPORT_BYTES:
+        flash(request, "bad", "Fichier YAML trop volumineux (limite : 200 Ko).")
+        return RedirectResponse("/reglages#avance", status_code=303)
+    try:
+        parsed = yaml.safe_load(yaml_text)
+    except yaml.YAMLError as e:
+        flash(request, "bad", f"YAML invalide : {e}")
+        return RedirectResponse("/reglages#avance", status_code=303)
+    validated, err = validate_config(parsed)
+    if err or validated is None:
+        flash(request, "bad", err or "Configuration YAML invalide.")
+        return RedirectResponse("/reglages#avance", status_code=303)
+    db.set_setting("config", validated)
+    db.set_setting("setup_done", True)
+    changed = runner.reload_config()
+    _reschedule_jobs(run_scan_now=False)
+    flash(request, "ok", f"Configuration importée ({len(settings.sources)} sources, {changed} scores recalculés).")
+    return RedirectResponse("/reglages", status_code=303)
 
 
 @app.exception_handler(404)

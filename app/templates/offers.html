@@ -3,7 +3,7 @@
 <section class="hero-bento">
   <div class="hero-top">
     <div>
-      <span class="eyebrow">Radar VIE · Asie-Pacifique</span>
+      <span class="eyebrow">Radar VIE</span>
       <h1>Offres sélectionnées pour ton profil</h1>
     </div>
     <div class="scanline" data-scan data-running="{{ 1 if scan.running else 0 }}">
@@ -33,8 +33,13 @@
   <form id="f" method="get" action="/" hidden><input type="hidden" name="zone" value="{{ f.zone }}"></form>
 
   <nav class="zones" aria-label="Destinations">
-    {% if zones %}
-    <a href="/?{{ qs(zone='asie', page='') }}" class="zone-tile {{ 'on' if f.zone == 'asie' }}">
+    {% if worldwide %}
+    <a href="/?{{ qs(zone='all', page='') }}" class="zone-tile {{ 'on' if f.zone == 'all' }}">
+      <span class="zone-name">Monde entier</span>
+      <strong class="zone-num">{{ total_all }}</strong>
+    </a>
+    {% elif zones %}
+    <a href="/?{{ qs(zone='targets', page='') }}" class="zone-tile {{ 'on' if f.zone in ('targets', 'asie') }}">
       <span class="zone-name">Mes destinations</span>
       <strong class="zone-num">{{ zone_counts.values() | sum }}</strong>
     </a>
@@ -111,8 +116,9 @@
       <p><b>Premier scan en cours…</b></p>
       <p class="muted">Les offres arrivent dans quelques minutes.</p>
     {% elif f.q %}
-      <p>Aucune offre ne contient « {{ f.q }} »{% if f.zone == 'asie' %} dans tes destinations{% elif f.zone != 'all' %} dans {{ f.zone }}{% endif %}.</p>
-      {% if f.zone not in ('asie', 'all') %}<a class="btn small" href="/?{{ qs(zone='asie', page='') }}">Chercher dans toutes tes destinations</a>
+      <p>Aucune offre ne contient « {{ f.q }} »{% if f.zone in ('targets', 'asie') %} dans tes destinations{% elif f.zone != 'all' %} dans {{ f.zone }}{% endif %}.</p>
+      {% if worldwide and f.zone != 'all' %}<a class="btn small" href="/?{{ qs(zone='all', page='') }}">Chercher dans le monde entier</a>
+      {% elif not worldwide and f.zone not in ('targets', 'asie', 'all') %}<a class="btn small" href="/?{{ qs(zone='targets', page='') }}">Chercher dans toutes tes destinations</a>
       {% elif explicit_min and min_score %}<a class="btn small" href="/?{{ qs(min='0', page='') }}">Chercher dans toutes les notes</a>{% endif %}
     {% else %}
       <p><b>Aucune offre avec ces filtres.</b></p>

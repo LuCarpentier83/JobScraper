@@ -1,4 +1,4 @@
-// VIE Watch : petites améliorations de l'interface, tout fonctionne aussi sans JavaScript.
+// VIE Scraper : petites améliorations de l'interface, tout fonctionne aussi sans JavaScript.
 (() => {
   const csrf = document.querySelector('meta[name="csrf"]')?.content;
   const view = new URLSearchParams(location.search).get('status') || '';
@@ -139,7 +139,7 @@
   });
 
   document.addEventListener('submit', async (e) => {
-    const form = e.target.closest('form.note');
+    const form = e.target.closest('form.note[action$="/note"]');
     if (!form) return;
     e.preventDefault();
     const out = form.querySelector('.saved');
@@ -237,4 +237,84 @@
       if (dot) { dot.classList.remove('running'); dot.classList.add('ok'); }
     }, 10000);
   }
+
+  // Réglages : détecter automatiquement le Chat ID Telegram via getUpdates
+  const tgBtn = document.querySelector('[data-tg-detect]');
+  if (tgBtn) {
+    tgBtn.addEventListener('click', async () => {
+      const tokenEl = document.getElementById('telegram_token');
+      const chatEl = document.getElementById('telegram_chat_id');
+      const statusEl = document.querySelector('[data-tg-status]');
+      tgBtn.disabled = true;
+      if (statusEl) statusEl.textContent = 'Recherche en cours…';
+      try {
+        const r = await fetch('/api/telegram-detect', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF': csrf },
+          body: JSON.stringify({ token: tokenEl?.value || '' }),
+        });
+        const data = await r.json();
+        if (!r.ok || !data.ok) {
+          throw new Error(data.error || 'Impossible de contacter Telegram.');
+        }
+        const chats = data.chats || [];
+        if (!chats.length) {
+          if (statusEl) statusEl.textContent = 'Aucun message trouvé : envoie /start à ton bot sur Telegram puis réessaie.';
+        } else {
+          if (chatEl) chatEl.value = chats[0].id;
+          const who = chats[0].name ? ` (${chats[0].name})` : '';
+          if (statusEl) statusEl.textContent = `Chat ID détecté : ${chats[0].id}${who} — clique sur Enregistrer.`;
+        }
+      } catch (err) {
+        if (statusEl) statusEl.textContent = err.message;
+      } finally {
+        tgBtn.disabled = false;
+      }
+    });
+  }
+
+  // Réglages : adapter l'aide, le placeholder et les champs HTML selon le type de source personnalisé
+  const kindSel = document.querySelector('[data-source-kind]');
+  if (kindSel) {
+    const syncKind = () => {
+      const opt = kindSel.selectedOptions[0];
+      const lbl = document.querySelector('[data-target-label]');
+      const inp = document.querySelector('[data-target-input]');
+      if (lbl && opt?.dataset.hint) lbl.textContent = opt.dataset.hint;
+      if (inp && opt?.dataset.placeholder) inp.placeholder = opt.dataset.placeholder;
+      const isHtml = kindSel.value === 'html';
+      document.querySelectorAll('.html-only').forEach(el => { el.hidden = !isHtml; });
+    };
+    kindSel.addEventListener('change', syncKind);
+    syncKind();
+  }
+
+  // Réglages / Setup : compteur en direct et bouton « Tout cocher / Tout décocher » par catégorie métier
+  document.querySelectorAll('[data-domain-card]').forEach(card => {
+    const boxes = [...card.querySelectorAll('input[name="sub_domains"]')];
+    const badge = card.querySelector('[data-domain-badge]');
+    const toggle = card.querySelector('[data-domain-toggle]');
+    const sync = () => {
+      const checked = boxes.filter(b => b.checked).length;
+      card.classList.toggle('has-sel', checked > 0);
+      if (badge) {
+        badge.hidden = checked === 0;
+        badge.textContent = checked === boxes.length ? 'Tout' : `${checked}/${boxes.length}`;
+      }
+      if (toggle) {
+        toggle.textContent = checked === boxes.length ? 'Tout décocher' : 'Tout cocher';
+      }
+    };
+    card.addEventListener('change', (e) => {
+      if (e.target.matches('input[name="sub_domains"]')) sync();
+    });
+    if (toggle) {
+      toggle.addEventListener('click', () => {
+        const allChecked = boxes.every(b => b.checked);
+        boxes.forEach(b => { b.checked = !allChecked; });
+        sync();
+      });
+    }
+    sync();
+  });
 })();
