@@ -47,8 +47,8 @@ def test_scoring_ranks_profile(settings):
     for k in ("sg", "bkk", "tokyo", "hanoi", "sydney"):
         assert s[k] >= settings.instant_threshold, (k, s)
     assert s["compta"] < settings.digest_min_score
-    assert zone_label(sg, p) == "Singapour / Bangkok"
-    assert zone_label(bkk, p) == "Singapour / Bangkok"
+    assert zone_label(sg, p) == "Singapour"
+    assert zone_label(bkk, p) == "Thaïlande"
     assert zone_label(tokyo, p) == "Japon / Corée / Taïwan / Hong Kong"
     assert zone_label(hanoi, p) == "Asie du Sud-Est"
     assert zone_label(sydney, p) == "Australie / N.-Zélande"
@@ -108,7 +108,7 @@ def test_destination_dans_le_titre(settings):
     p = settings.profile
     # site carrière : publiée au siège, mission en Asie d'après le titre
     o = {"kind": "workday", "title": "VIE - Ingénieur logiciel embarqué - Singapour H/F", "city": "Meudon"}
-    assert zone_label(o, p) == "Singapour / Bangkok"
+    assert zone_label(o, p) == "Singapour"
     o = {"kind": "workday", "title": "VIE Business Controller (H/F/M)", "city": "Taiwan, Neihu District"}
     assert zone_label(o, p) == "Japon / Corée / Taïwan / Hong Kong"
     # Business France : le lieu fait foi, pas le titre
@@ -118,9 +118,9 @@ def test_destination_dans_le_titre(settings):
 
 def test_workday_english_place(settings):
     o = {"kind": "workday", "title": "VIE - Software Engineer", "city": "Singapore", "country": None}
-    assert zone_label(o, settings.profile) == "Singapour / Bangkok"
-    assert zone_label({**o, "city": "Bangkok, Thailand"}, settings.profile) == "Singapour / Bangkok"
-    assert zone_label({**o, "city": "Chonburi", "country": "THAILAND"}, settings.profile) == "Asie du Sud-Est"
+    assert zone_label(o, settings.profile) == "Singapour"
+    assert zone_label({**o, "city": "Bangkok, Thailand"}, settings.profile) == "Thaïlande"
+    assert zone_label({**o, "city": "Chonburi", "country": "THAILAND"}, settings.profile) == "Thaïlande"
     assert zone_label({**o, "city": "Sydney Area", "country": "AUSTRALIA"}, settings.profile) == "Australie / N.-Zélande"
 
 
@@ -135,7 +135,7 @@ def test_short_acronyms_need_whole_word(settings):
 def test_digest_elsewhere_only_if_very_good(settings):
     db = DB(settings.db_path)
     src = BusinessFranceSource("Business France", {})
-    cases = [(1, "SINGAPOUR", "Singapour / Bangkok", settings.digest_min_score),       # zone, juste au seuil
+    cases = [(1, "SINGAPOUR", "Singapour", settings.digest_min_score),       # zone, juste au seuil
              (2, "BELGIQUE", "", 60),                                                # ailleurs, très bonne
              (3, "ESPAGNE", "", 59)]                                                 # ailleurs, pas assez
     for i, country, zone, score in cases:
@@ -293,7 +293,7 @@ def test_full_pipeline(settings, monkeypatch):
     # Résumé quotidien
     asyncio.run(runner.send_digest())
     assert "Résumé VIE" in sent[-1] and "COMPUTER VISION" in sent[-1] and "MACHINE LEARNING" not in sent[-1]
-    rows, total = db.search(zone="Singapour / Bangkok", min_score=0)
+    rows, total = db.search(zone="Thaïlande", min_score=0)
     assert [r["uid"] for r in rows] == ["Business France:999"]
 
     # Statut + recherche
@@ -631,7 +631,7 @@ def test_smartrecruiters_fetch_and_enrich(settings):
 
     offers = asyncio.run(run())
     assert len(offers) == 1 and offers[0]["uid"] == "ACME:sr1" and offers[0]["country"] == "SINGAPORE"
-    assert zone_label(offers[0], settings.profile) == "Singapour / Bangkok"
+    assert zone_label(offers[0], settings.profile) == "Singapour"
     assert score_offer(offers[0], settings.profile)[0] >= settings.instant_threshold
     assert offers[0]["description"] == "Build ML pipelines."
 
@@ -768,7 +768,7 @@ def test_worldwide_geography_and_presets(tmp_path):
     seed_presets(db)  # idempotent
     assert len(db.list_presets("domain")) >= 8
     regions = db.list_presets("region")
-    assert len(regions) == 11
+    assert len(regions) == 12
     assert any(r["id"] == "china_india" for r in regions)
     assert not any(r["id"] == "singapore_bangkok" for r in regions)
     from app.sources import build_source

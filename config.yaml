@@ -175,10 +175,15 @@ profile:
   # Toutes les zones sauf « default » comptent comme « tes destinations » (alertes possibles).
   # `short` : libellé court des puces et des badges (facultatif) ; `label` reste l'identifiant.
   destinations:
-    - label: Singapour / Bangkok
-      short: Singapour · Bangkok
+    # all_jobs: true = tous les VIE de cette destination s'affichent et alertent, quels que soient
+    # le métier et la note (qui sert alors seulement à les classer).
+    - label: Thaïlande
       points: 30
-      cities: [Bangkok]
+      all_jobs: true
+      cities: [Bangkok, Chonburi, Chon Buri, Rayong, Laem Chabang, Pattaya, Samut Prakan, Ayutthaya, Phuket, Chiang Mai]
+      countries: [Thailande, Thailand]
+    - label: Singapour
+      points: 30
       countries: [Singapour, Singapore]
     - label: Japon / Corée / Taïwan / Hong Kong
       short: Japon · Corée · TW · HK
@@ -188,7 +193,7 @@ profile:
     - label: Asie du Sud-Est
       points: 15
       cities: [Kuala Lumpur, Jakarta, Manila, Manille, Ho Chi Minh, Hanoi, Phnom Penh]
-      countries: [Thailande, Thailand, Vietnam, Viet Nam, Malaisie, Malaysia, Indonesie, Indonesia,
+      countries: [Vietnam, Viet Nam, Malaisie, Malaysia, Indonesie, Indonesia,
                   Philippines, Cambodge, Cambodia, Laos, Birmanie, Myanmar, Brunei,
                   Asia, Asie, APAC]   # « Asie » sans pays précis : classée ici
     - label: Australie / N.-Zélande
@@ -229,6 +234,13 @@ sources:
   - name: iAgora
     type: iagora
     enabled: true
+
+  # Portail de grands groupes et PME : diffuse des VIE d'entreprises dont le site refuse les robots
+  # (Michelin, Suez…). Liste VIE complète en 2 pages (≈ 790 offres), robots.txt : tout est autorisé.
+  - name: Engagement Jeunes
+    type: engagementjeunes
+    enabled: true
+    every_hours: 2
 
   # Sites carrières sous Workday : on cherche « VIE » et on garde
   # les titres qui parlent vraiment de VIE.
@@ -415,6 +427,9 @@ sources:
   #   résultat exploitable. Adresses introuvables (404) : CMA CGM, LVMH.
   #   Pages refusées (403) : Safran, Schneider, Saint-Gobain, Air Liquide (site vitrine), Forvia,
   #   Criteo, BNP Paribas, Vinci Energies, Richemont (ALTEN est en revanche suivi via SmartRecruiters).
+  #   Vérifiés le 25/12/2026 pour la Thaïlande : Bonjour VIE et V.I.E Horizon recopient Business France ;
+  #   GetMyVIE : 0 VIE en Thaïlande ; VIE Maker : offres derrière un compte ; Talentia (Bangkok) : annonces
+  #   d'exemple écrites dans la page, pas de vraies offres.
   #   Workday bloqués (429) : Valeo, Michelin, Murex, STMicroelectronics, Forvia, Sanofi, Alstom.
 
   # Pour ajouter une entreprise sous Workday : ouvre sa page carrières,

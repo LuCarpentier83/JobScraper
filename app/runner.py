@@ -284,7 +284,8 @@ class Runner:
         return list(rows) if self.s.alert_local else [r for r in rows if contract_of(r) == "vie"]
 
     async def send_instant(self) -> int:
-        rows = self._alertable(self.db.pending_instant(self.s.instant_threshold, self.s.alert_zones_only))
+        rows = self._alertable(self.db.pending_instant(
+            self.s.instant_threshold, self.s.alert_zones_only, self.s.open_zones))
         # Une offre déjà signalée sous une autre source (même poste publié deux fois) : pas de 2e alerte
         fresh, seen, echoes = [], set(), []
         for r in rows:
@@ -342,7 +343,8 @@ class Runner:
         await self.send_reminders()
 
     async def send_digest(self) -> int:
-        rows = self._alertable(self.db.pending_digest(self.s.digest_min_score, self.s.elsewhere_digest_min_score))
+        rows = self._alertable(self.db.pending_digest(
+            self.s.digest_min_score, self.s.elsewhere_digest_min_score, self.s.open_zones))
         stats = self.db.stats()
         if not rows:
             await self.tg.send(f"☀️ <b>Résumé VIE</b> : pas de nouvelle offre pertinente depuis hier.\n"

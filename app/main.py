@@ -396,6 +396,7 @@ SOURCE_KINDS = {
     "greenhouse": "site carrière",
     "workable": "site carrière",
     "societegenerale": "site carrière",
+    "engagementjeunes": "agrégateur",
     "html": "site carrière",
 }
 
@@ -520,13 +521,15 @@ async def offers(request: Request, q: str = "", status: str = "", source: str = 
     kind = contract or ("all" if status in ("saved", "applied", "hidden", "all") or source or q else "vie")
     res = db.listing(contract="" if kind == "all" else kind, q=q, status=status, source=source, country=country, zone=zone, min_score=min_score,
                      only_new_days=2 if new else 0, include_elsewhere=worldwide,
+                     open_zones=() if explicit_min else settings.open_zones,   # une note choisie s'applique partout
                      sort=sort, limit=PAGE, offset=(page - 1) * PAGE)
     params = dict(q=q, status=status, source=source, country=country, zone=zone,
                   min=min if explicit_min else "", sort=sort, new=new, contract=contract)
     qs = lambda **kw: urlencode({k: v for k, v in {**params, **kw}.items() if v not in ("", None)})
     # Filtres actifs, chacun avec son lien pour le retirer
     active = []
-    if min_score:
+    open_zone = zone in settings.open_zones and not explicit_min
+    if min_score and not open_zone:
         active.append((f"Note ≥ {min_score}", qs(min="0", page="")))
     if status:
         active.append((STATUS_LABELS.get(status, status), qs(status="", page="")))
@@ -543,7 +546,8 @@ async def offers(request: Request, q: str = "", status: str = "", source: str = 
     est = db.pay_by_country()
     return render(request, "offers.html", rows=[decorate(o, est) for o in res["rows"]], total=total, page=page,
                   pages=max(1, -(-total // PAGE)), f=params, qs=qs, zone_counts=res["zones"], zones=zone_order,
-                  worldwide=worldwide, total_all=res["total_all"], n_local=res["local"] if kind == "vie" else 0,
+                  worldwide=worldwide, total_all=res["total_all"], n_local=res["local"] if kind == "vie" else 0, open_zone=open_zone,
+                  open_shown=settings.open_zones if zone in ("targets", "asie", "all") else [],
                   countries=db.destination_countries(all_zones=worldwide), sources=db.sources(), active=active,
                   min_score=min_score, explicit_min=explicit_min, scan=scan_state(),
                   show_zone=zone in ("targets", "asie", "all"))

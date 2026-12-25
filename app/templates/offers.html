@@ -58,7 +58,7 @@
       <div class="field">
         <label for="f-min">Note</label>
         <select id="f-min" name="min" form="f" aria-label="Note minimale">
-          <option value="" {{ 'selected' if not explicit_min }}>Note ≥ {{ cfg.digest_min_score }} (défaut)</option>
+          <option value="" {{ 'selected' if not explicit_min }}>{% if open_zone %}Toutes les notes{% else %}Note ≥ {{ cfg.digest_min_score }}{% endif %} (défaut)</option>
           {% set levels = ([0, 35, 50, 75] + [cfg.instant_threshold]) | unique | sort %}{% for n in levels %}{% set v = n|string %}
           <option value="{{ v }}" {{ 'selected' if explicit_min and f.min == v }}>{{ 'Toutes les notes' if n == 0 else ('Note ≥ ' ~ n ~ (' (alerte)' if n == cfg.instant_threshold else '')) }}</option>{% endfor %}
         </select>
@@ -106,9 +106,9 @@
 
 <div class="listbar">
   {# la note minimale par défaut se lit dans le compte ; seuls les filtres choisis deviennent des étiquettes #}
-  {% set default_min = min_score and not explicit_min %}
+  {% set default_min = min_score and not explicit_min and not open_zone %}
   {% set chips = active[1:] if default_min else active %}
-  <p class="count">{{ total }} offre{{ 's' if total != 1 }}{% if default_min %} notée{{ 's' if total != 1 }} {{ min_score }} ou plus{% endif %}{% if n_local %} · <a class="ext" href="/?{{ qs(contract='local', page='') }}">{{ n_local }} contrat{{ 's' if n_local > 1 }} {{ 'locaux' if n_local > 1 else 'local' }} à part</a>{% endif %}{% if pages > 1 %} · page {{ page }}/{{ pages }}{% endif %}</p>
+  <p class="count">{{ total }} offre{{ 's' if total != 1 }}{% if default_min %} notée{{ 's' if total != 1 }} {{ min_score }} ou plus{% if open_shown %}, et tous les VIE en {{ open_shown | join(', ') }}{% endif %}{% elif open_zone %}, toutes notes confondues{% endif %}{% if n_local %} · <a class="ext" href="/?{{ qs(contract='local', page='') }}">{{ n_local }} contrat{{ 's' if n_local > 1 }} {{ 'locaux' if n_local > 1 else 'local' }} à part</a>{% endif %}{% if pages > 1 %} · page {{ page }}/{{ pages }}{% endif %}</p>
   {% if chips %}
   <ul class="active-filters" aria-label="Filtres actifs">
     {% for label, url in chips %}<li><a href="/?{{ url }}" title="Retirer ce filtre">{{ label }}<span class="x" aria-hidden="true">✕</span><span class="sr">, retirer</span></a></li>{% endfor %}

@@ -17,7 +17,7 @@ Auto-hébergé, 100 % configurable, pour **tous les métiers** et **toutes les r
 
 - **Assistant de configuration (`/setup`) & Réglages à chaud (`/reglages`)** : toute la configuration et les presets sont stockés en SQLite (`data/vie.db`). Les scrapers actifs, le scoring, les alertes Telegram et le planificateur se rechargent **immédiatement sans redémarrer Docker**.
 - **Tous les métiers (catégories + sous-catégories)** : 8 grands domaines dépliables en 34 sous-catégories bilingues FR/EN (**Tech / Data / IA**, **Finance / Audit**, **Business / Sales**, **Marketing / Produit**, **Industrie / Ingénierie**, **Supply Chain / Achats**, **Conseil / Gestion de projet**, **RH / Juridique**), mode **tous métiers** (sans filtre) + mots-clés bonus / à éviter + durée min/max libre (ou sans plafond).
-- **Monde entier** : 11 régions mondiales configurables par priorité (+30 / +20 / +10), villes prioritaires (+30), pays exclus (FR/EN) et mode **Monde entier**.
+- **Monde entier** : 12 régions mondiales configurables par priorité (+30 / +20 / +10), villes prioritaires (+30), pays exclus (FR/EN) et mode **Monde entier**.
 - **Sources VIE intégrées & scrapers dynamiques** : 7 packs activables en un clic (portails VIE officiels + grands groupes qui recrutent en VIE) + ajout/suppression à chaud de n'importe quelle entreprise (`SmartRecruiters`, `Greenhouse`, `Workable`, `Workday`, `Phenom`, `HTML`).
 - **Scoring transparent (0–100)** : chaque offre VIE affiche le détail exact de sa note (« Pourquoi 82/100 ? »), l'indemnité mensuelle VIE (lue ou estimée selon le barème pays) et regroupe automatiquement les doublons publiés sur plusieurs sites.
 - **Alertes Telegram configurables dans l'UI** : alertes immédiates sur les meilleures offres, résumé quotidien à l'heure de ton choix, collage du token BotFather et **détection automatique du Chat ID en 1 clic**.
@@ -154,7 +154,7 @@ app/
 ├── runner.py        # Orchestration des scans, backfill des détails et rechargement à chaud
 ├── notify.py        # Alertes Telegram HTML, détection Chat ID et validation URL/SSRF
 ├── pay.py           # Pays ISO, noms français, variantes villes et estimation d'indemnité
-└── sources/         # Scrapers (businessfrance, iagora, smartrecruiters, greenhouse, workable, workday, phenom, societegenerale, html)
+└── sources/         # Scrapers (businessfrance, iagora, smartrecruiters, greenhouse, workable, workday, phenom, societegenerale, engagementjeunes, html)
 ```
 
 ```bash

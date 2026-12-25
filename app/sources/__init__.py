@@ -4,6 +4,7 @@ from typing import Any
 
 from .base import Source, SourceError
 from .businessfrance import BusinessFranceSource
+from .engagementjeunes import EngagementJeunesSource
 from .greenhouse import GreenhouseSource
 from .html import HtmlSource
 from .iagora import IagoraSource
@@ -23,6 +24,7 @@ REGISTRY: dict[str, type[Source]] = {
     "html": HtmlSource,
     "iagora": IagoraSource,
     "phenom": PhenomSource,
+    "engagementjeunes": EngagementJeunesSource,
 }
 
 

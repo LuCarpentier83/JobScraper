@@ -6,7 +6,7 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterable, Iterator
 
 from . import listing
 from .learning import words_of
@@ -105,6 +105,12 @@ _LIST_COLS = (
     "pay, score, score_detail, status, status_at, note, baseline, details_at, "
     "active, first_seen, last_seen, notified_at, digested_at, stage, stage_at, remind_at, reminded_at"
 )
+
+
+def _score_or_open(open_zones: Iterable[str]) -> tuple[str, list[str]]:
+    """Condition SQL « note suffisante, ou destination suivie à fond »."""
+    zones = list(open_zones)
+    return (f"(score>=? OR zone IN ({', '.join('?' for _ in zones)}))" if zones else "score>=?"), zones
 
 
 def now_iso() -> str:
@@ -313,25 +319,29 @@ class DB:
         with self.conn() as c:
             c.executemany(f"UPDATE offers SET {column}=? WHERE uid=?", [(ts, u) for u in uids])
 
-    def pending_instant(self, threshold: int, zones_only: bool = False) -> list[sqlite3.Row]:
+    def pending_instant(self, threshold: int, zones_only: bool = False,
+                        open_zones: Iterable[str] = ()) -> list[sqlite3.Row]:
         z = " AND zone!=''" if zones_only else ""
+        good, zones = _score_or_open(open_zones)
         with self.conn() as c:
             return c.execute(
-                f"SELECT {_LIST_COLS} FROM offers WHERE active=1 AND notified_at IS NULL AND score>=? "
+                f"SELECT {_LIST_COLS} FROM offers WHERE active=1 AND notified_at IS NULL AND {good} "
                 f"AND status!='hidden' AND first_seen >= datetime('now','-3 days'){z} ORDER BY score DESC",
-                (threshold,),
+                (threshold, *zones),
             ).fetchall()
 
-    def pending_digest(self, min_score: int, elsewhere_min: int | None = None) -> list[sqlite3.Row]:
+    def pending_digest(self, min_score: int, elsewhere_min: int | None = None,
+                       open_zones: Iterable[str] = ()) -> list[sqlite3.Row]:
         """Offres à mettre dans le résumé : score ≥ min_score dans tes destinations,
         ≥ elsewhere_min ailleurs (None = jamais ailleurs)."""
+        good, zones = _score_or_open(open_zones)
         if elsewhere_min is None:
-            z, args = " AND zone!=''", (min_score,)
+            z, args = " AND zone!=''", (min_score, *zones)
         else:
-            z, args = " AND (zone!='' OR score>=?)", (min_score, elsewhere_min)
+            z, args = " AND (zone!='' OR score>=?)", (min_score, *zones, elsewhere_min)
         with self.conn() as c:
             return c.execute(
-                f"SELECT {_LIST_COLS} FROM offers WHERE active=1 AND digested_at IS NULL AND score>=? "
+                f"SELECT {_LIST_COLS} FROM offers WHERE active=1 AND digested_at IS NULL AND {good} "
                 f"AND status!='hidden' AND first_seen >= datetime('now','-2 days'){z} ORDER BY score DESC",
                 args,
             ).fetchall()
@@ -466,11 +476,12 @@ class DB:
 
     def listing(self, *, q: str = "", status: str = "", source: str = "", country: str = "", zone: str = "",
                 min_score: int = 0, only_new_days: int = 0, include_inactive: bool = False,
-                include_elsewhere: bool = False, contract: str = "",
+                include_elsewhere: bool = False, contract: str = "", open_zones: Iterable[str] = (),
                 sort: str = "score", limit: int = 100, offset: int = 0) -> dict[str, Any]:
         """Offres à afficher. zone : '' ou 'all' = partout, 'targets'/'asie' = tes destinations, sinon une zone.
         SQLite filtre (statut, note, source, pays, nouveauté) ; Python cherche le texte, regroupe les
         copies d'une même offre et compte par zone (voir listing.py). Renvoie rows, total, zones, total_all, local.
+        open_zones : destinations dont toutes les offres passent, même sous min_score.
         contract : 'vie' ou 'local' pour n'afficher que ceux-là ; `local` compte les contrats locaux écartés."""
         where, args = ["1=1"], []
         if not include_inactive:
@@ -488,7 +499,8 @@ class DB:
         if zone and zone != "all" and not include_elsewhere:
             where.append("zone!=''")
         if min_score:
-            where.append("score>=?"); args.append(min_score)
+            good, zones_ok = _score_or_open(open_zones)
+            where.append(good); args += [min_score, *zones_ok]
         if only_new_days:
             where.append("first_seen >= datetime('now', ?) AND COALESCE(baseline, 0)=0")
             args.append(f"-{int(only_new_days)} days")
@@ -496,6 +508,8 @@ class DB:
             rows = [dict(r) for r in c.execute(f"SELECT {_LIST_COLS} FROM offers WHERE {' AND '.join(where)}", args)]
         for r in rows:
             r["contract"] = contract_of(r)
+        if min_score:  # un contrat local mal noté n'apparaît que dans l'onglet de sa destination
+            rows = [r for r in rows if r["score"] >= min_score or r["contract"] == "vie" or zone == r["zone"]]
         local = [r for r in rows if r["contract"] == "local"]
         n_local = len(listing.build_with_total(local, q=q, zone=zone, places=self.place_words)[0]) if local else 0
         if contract:

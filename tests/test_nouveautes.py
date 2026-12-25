@@ -376,7 +376,7 @@ def test_reglages_gardent_le_profil(settings, monkeypatch):
         assert p["keywords"] == {**b["keywords"], "cybersecurity": 10}
         zones = {z["label"]: z for z in p["destinations"]}
         assert "Australie / N.-Zélande" not in zones and zones["Japon / Corée / Taïwan / Hong Kong"]["points"] == 30
-        assert zones["Singapour / Bangkok"] == b["destinations"][0] and zones["Ailleurs"]["exclude"]
+        assert zones["Thaïlande"] == b["destinations"][0] and zones["Singapour"] == b["destinations"][1] and zones["Ailleurs"]["exclude"]
         names = [s["name"] for s in m.settings.raw["sources"]]
         assert "Business France" in names and not any(n.startswith("CCI") for n in names)
         assert m.settings.instant_threshold == 75 and m.settings.raw["alerts"]["local_contracts"] is False
@@ -504,3 +504,82 @@ def test_offre_retiree_apres_deux_absences(settings):
     assert db.deactivate_missing("Business France", {ua}) == 1 and active() == 0    # deux d'affilée : retirée
     add(db, settings, b)
     assert active() == 1
+
+
+# ── Thaïlande : destination suivie à fond ────────────────────
+def test_thailande_a_part(settings):
+    from app.scoring import zone_label
+    p = settings.profile
+    assert settings.zone_order[0] == "Thaïlande" and settings.open_zones == ["Thaïlande"]
+    for city, country in (("BANGKOK", "THAILANDE"), ("Chon Buri", "THAILAND"), (None, "Thaïlande"), ("Rayong", None)):
+        assert zone_label({"title": "Buyer", "city": city, "country": country, "kind": "iagora"}, p) == "Thaïlande"
+    assert zone_label({"title": "VIE - Thailand - Buyer", "city": "Paris", "country": "FRANCE", "kind": "workday"}, p) == "Thaïlande"
+    assert zone_label({"title": "Buyer", "city": "Hanoi", "country": "VIETNAM", "kind": "iagora"}, p) == "Asie du Sud-Est"
+
+
+def test_thailande_tous_les_vie_affiches_et_alertes(settings, monkeypatch):
+    m = make_app(settings, monkeypatch)
+    m.db.mark_all_seen()
+    th = add(m.db, m.settings, bf(70, "JURISTE", country="THAILANDE", city="BANGKOK"))
+    add(m.db, m.settings, bf(71, "COMPTABLE", country="SINGAPOUR", city="SINGAPOUR"))
+    add(m.db, m.settings, local(72, "Sales Executive", country="Thailand"))
+    assert m.db.get_offer(th)["score"] < m.settings.digest_min_score
+    with TestClient(m.app) as c:
+        home = c.get("/").text
+        assert "JURISTE" in home and "COMPTABLE" not in home and "Sales Executive" not in home
+        assert "contrat local" not in home
+        tab = c.get("/", params={"zone": "Thaïlande"}).text
+        assert "JURISTE" in tab and "toutes notes confondues" in tab and "1 contrat local à part" in tab
+        assert "JURISTE" not in c.get("/", params={"zone": "Thaïlande", "min": "50"}).text   # note choisie : respectée
+    calls = capture(m.runner)
+    assert asyncio.run(m.runner.send_instant()) == 1 and "JURISTE" in calls[0][1]["text"]
+    calls.clear()
+    assert asyncio.run(m.runner.send_digest()) == 1 and "COMPTABLE" not in calls[0][1]["text"]
+
+
+def test_reglages_connaissent_la_thailande(settings, monkeypatch):
+    m = make_app(settings, monkeypatch)
+    with TestClient(m.app) as c:
+        open_settings(c, m)
+        form = Form(c.get("/reglages").text).data
+        assert form["region_thailand"] == ["priority"]
+        form["region_sea"] = [""]                    # retirer l'Asie du Sud-Est ne touche pas à la Thaïlande
+        c.post("/reglages", data=form)
+        assert m.settings.open_zones == ["Thaïlande"] and "Asie du Sud-Est" not in m.settings.zone_order
+
+
+# ── Engagement Jeunes ────────────────────────────────────────
+def ej_card(i, title, place, contract="Volontariat International en Entreprise (V.I.E)"):
+    return (f'<article><h2><a href="/fr/detail-offre/{i}/x.html">{title}</a></h2><p><a>MICHELIN</a></p>'
+            f'<p>Publiée le 25/12/2026</p><dl><dt>Contrat</dt><dd> {contract} </dd>'
+            f'<dt>Localisation</dt><dd> {place} </dd></dl></article>')
+
+
+def test_engagement_jeunes(settings):
+    from app.sources import build_source
+    cards = [ej_card(1, "VIE HR PARTNER (H/F)", "Bangkok, Thaïlande"), ej_card(2, "BUYER", "Hanoi"),
+             ej_card(3, "QA", "Belgique"), ej_card(4, "Vendeur", "Paris, France", "CDI")]
+    detail = ('<p>Poste Volontariat International en Entreprise (V.I.E) (24 mois)</p><script type="application/ld+json">'
+              + json.dumps({"@type": "JobPosting", "description": "HR team<br>in Bangkok"}) + "</script>")
+    short = {"on": False}
+
+    def handler(r):
+        if "/detail-offre/" in r.url.path:
+            return httpx.Response(200, text=detail)
+        n = 4 if "pagination" in str(r.url) and not short["on"] else 1
+        return httpx.Response(200, text='<div class="nb-results">3 offres</div>' + "".join(cards[:n]))
+
+    async def run():
+        src = build_source({"name": "Engagement Jeunes", "type": "engagementjeunes"})
+        src.detail_pause = 0
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            offers = await src.fetch(client)
+            await src.enrich(client, offers[:1])
+            return offers
+    a, b, c = asyncio.run(run())
+    assert (a["title"], a["company"], a["city"], a["country"]) == ("VIE HR PARTNER (H/F)", "MICHELIN", "Bangkok", "Thaïlande")
+    assert (a["published_at"], a["duration"], a["description"]) == ("2026-12-25", 24, "HR team in Bangkok")
+    assert (b["city"], b["country"]) == ("Hanoi", None) and (c["city"], c["country"]) == (None, "Belgique")
+    short["on"] = True
+    with pytest.raises(SourceError, match="incomplète"):   # liste tronquée : échec plutôt que retraits à tort
+        asyncio.run(run())

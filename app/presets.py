@@ -567,6 +567,15 @@ BUILTIN_REGIONS: list[dict[str, Any]] = [
         "countries": ["Japon", "Japan", "Coree du Sud", "South Korea", "Korea", "Taiwan", "Hong Kong", "Hong-Kong"],
     },
     {
+        "id": "thailand",   # avant l'Asie du Sud-Est, qui la contient aussi
+        "name": "Thaïlande",
+        "short": "Thaïlande",
+        "description": "Bangkok, Chonburi, Rayong, Phuket, Chiang Mai…",
+        "cities": ["Bangkok", "Chonburi", "Chon Buri", "Rayong", "Laem Chabang", "Pattaya", 
+                   "Samut Prakan", "Ayutthaya", "Phuket", "Chiang Mai"],
+        "countries": ["Thailande", "Thailand"],
+    },
+    {
         "id": "sea",
         "name": "Asie du Sud-Est",
         "short": "Asie du Sud-Est",
@@ -620,11 +629,12 @@ BUILTIN_SOURCE_PACKS: list[dict[str, Any]] = [
     {
         "id": "core",
         "name": "Portails VIE généralistes (recommandé)",
-        "description": "Business France (officiel) et iAgora — couvrent tous les métiers et tous les pays",
+        "description": "Business France (officiel), iAgora et Engagement Jeunes — couvrent tous les métiers et tous les pays",
         "default_enabled": True,
         "sources": [
             {"name": "Business France", "type": "businessfrance", "enabled": True},
             {"name": "iAgora", "type": "iagora", "enabled": True},
+            {"name": "Engagement Jeunes", "type": "engagementjeunes", "enabled": True, "every_hours": 2},
         ],
     },
     {
@@ -870,6 +880,9 @@ def build_config(
             if region_levels.get(rid) != level:
                 continue
             d = p["data"]
+            if rid == "sea" and region_levels.get("thailand") in level_points:
+                th = {_fold(n) for k in ("cities", "countries") for n in region_map["thailand"]["data"][k]}
+                d = {**d, **{k: [n for n in d[k] if _fold(n) not in th] for k in ("cities", "countries")}}
             destinations.append({
                 "label": p["name"],
                 "short": d.get("short") or p["name"],
@@ -978,7 +991,7 @@ def _zone_id(z: dict[str, Any]) -> str | None:
     if z.get("default"):
         return "default"
     label = z.get("label") or ""
-    if label in ("Villes prioritaires", "Singapour / Bangkok"):
+    if label in ("Villes prioritaires", *_LEGACY_CITY_LABELS):
         return "cities"
     return next((r["id"] for r in BUILTIN_REGIONS if r["name"] == label), None) or _LEGACY_REGION_LABELS.get(label)
 
@@ -1056,6 +1069,7 @@ def fresh_ui_selection(db: Any) -> dict[str, Any]:
     }
 
 
+_LEGACY_CITY_LABELS = ("Singapour / Bangkok", "Singapour")
 _LEGACY_REGION_LABELS = {
     "Japon / Corée / Taïwan / Hong Kong": "east_asia",
     "Australie / N.-Zélande": "oceania",
@@ -1105,7 +1119,7 @@ def default_ui_selection(raw: dict[str, Any]) -> dict[str, Any]:
         rid = region_by_name.get(lbl) or _LEGACY_REGION_LABELS.get(lbl)
         if rid:
             region_levels[rid] = lvl
-        elif lbl == "Singapour / Bangkok":
+        elif lbl in _LEGACY_CITY_LABELS:
             for city in ("Singapour", "Bangkok"):
                 if city not in priority_cities:
                     priority_cities.append(city)

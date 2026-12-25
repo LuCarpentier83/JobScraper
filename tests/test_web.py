@@ -134,7 +134,7 @@ def test_securite_web_notes_et_sources(settings, monkeypatch):
     bad = BusinessFranceSource("Business France", {}).offer(
         "99", title="DATA ENGINEER SG", country="SINGAPOUR", city="SINGAPOUR", url="javascript:alert(1)"
     )
-    bad["zone"] = "Singapour / Bangkok"
+    bad["zone"] = "Singapour"
     m.db.upsert_offer(bad, *score_offer(bad, m.settings.profile))
 
     with TestClient(m.app) as c:

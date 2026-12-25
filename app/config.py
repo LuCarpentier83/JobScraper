@@ -212,6 +212,12 @@ class Settings:
                 if isinstance(z, dict) and not z.get("default") and z.get("label")]
 
     @property
+    def open_zones(self) -> list[str]:
+        """Destinations suivies à fond (all_jobs: true) : tous leurs VIE s'affichent et alertent, quelle que
+        soit la note, métier reconnu ou non."""
+        return [z["label"] for z in self.zones if z.get("all_jobs")]
+
+    @property
     def zone_order(self) -> list[str]:
         return [z["label"] for z in self.zones]
 

@@ -30,7 +30,7 @@
     <div class="kpi-tile">
       <span class="kpi-label">Alerte immédiate</span>
       <strong class="kpi-val">≥ {{ cfg.instant_threshold }}/100</strong>
-      <span class="kpi-sub muted">Mes destinations</span>
+      <span class="kpi-sub muted">Mes destinations{% if cfg.open_zones %} · {{ cfg.open_zones | join(', ') }} : tous les VIE{% endif %}</span>
     </div>
     <div class="kpi-tile">
       <span class="kpi-label">Telegram</span>
